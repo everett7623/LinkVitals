@@ -2,7 +2,7 @@
 # This file is distributed under the same license as the LinkVitals package.
 msgid ""
 msgstr ""
-"Project-Id-Version: LinkVitals 0.3.40\n"
+"Project-Id-Version: LinkVitals 0.3.41\n"
 "POT-Creation-Date: 2026-07-15 00:00+0000\n"
 "PO-Revision-Date: 2026-07-15 00:00+0000\n"
 "Language: zh_CN\n"
@@ -674,8 +674,8 @@ msgstr "SOCKS5"
 msgid "Sources"
 msgstr "来源"
 
-msgid "This will remove the link tags from content but keep the anchor text. This action cannot be undone."
-msgstr "这会移除内容中的链接标签，但保留锚文本。此操作无法撤销。"
+msgid "This will remove the link tags from content but keep the anchor text. A repair snapshot will be saved so you can roll back from Logs if needed."
+msgstr "这会移除内容中的链接标签，但保留锚文本。系统会保存修复快照，如有需要可在日志页回退。"
 
 msgid "Unknown AI provider."
 msgstr "未知 AI 服务商。"

@@ -36,11 +36,14 @@ jobs:
 
       - name: Lint PHP
         run: |
-          find linkvitals tests -type f -name '*.php' -print0 | xargs -0 -n1 php -l
-          php -l generate-mo.php
+          find src tests -type f -name '*.php' -print0 | xargs -0 -n1 php -l
+          php -l tools/generate-mo.php
 
       - name: Run dependency-free contract tests
         run: php tests/run.php
+
+      - name: Run admin navigation behavior tests
+        run: php tests/admin-navigation.php
 
   wordpress-integration:
     name: WordPress ${{ matrix.wordpress }} / PHP ${{ matrix.php }}
@@ -92,7 +95,7 @@ jobs:
           wp --path="$WP_PATH" config create --dbname=wordpress_tests --dbuser=root --dbpass=root --dbhost=127.0.0.1:3306
           wp --path="$WP_PATH" core install --url=http://localhost --title=LinkVitals --admin_user=admin --admin_password=integration-password --admin_email=admin@example.test --skip-email
           mkdir -p "$WP_PATH/wp-content/plugins/linkvitals"
-          cp -R linkvitals/. "$WP_PATH/wp-content/plugins/linkvitals/"
+          cp -R src/. "$WP_PATH/wp-content/plugins/linkvitals/"
           wp --path="$WP_PATH" plugin activate linkvitals
 
       - name: Run WordPress integration checks
@@ -144,7 +147,7 @@ jobs:
           wp --path="$WP_PATH" core multisite-install --url=http://localhost --title=LinkVitals-Network --admin_user=admin --admin_password=integration-password --admin_email=admin@example.test --skip-email
           wp --path="$WP_PATH" site create --slug=before-activation --title=Before-Activation --email=before@example.test
           mkdir -p "$WP_PATH/wp-content/plugins/linkvitals"
-          cp -R linkvitals/. "$WP_PATH/wp-content/plugins/linkvitals/"
+          cp -R src/. "$WP_PATH/wp-content/plugins/linkvitals/"
           wp --path="$WP_PATH" plugin activate linkvitals --network
           wp --path="$WP_PATH" site create --slug=after-activation --title=After-Activation --email=after@example.test
 
@@ -182,15 +185,20 @@ jobs:
           php-version: '8.3'
           coverage: none
 
+      - name: Set up Node.js for admin behavior tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Verify translation catalogs are synchronized
         run: |
           python tools/i18n-sync.py
-          git diff --exit-code -- linkvitals/languages/linkvitals.pot linkvitals/languages/linkvitals-zh_CN.po
+          git diff --exit-code -- src/languages/linkvitals.pot src/languages/linkvitals-zh_CN.po
 
       - name: Verify compiled Chinese translations are current
         run: |
-          python generate-mo.py
-          git diff --exit-code -- linkvitals/languages/linkvitals-zh_CN.mo
+          python tools/generate-mo.py
+          git diff --exit-code -- src/languages/linkvitals-zh_CN.mo
 
       - name: Build and verify release package
         run: |

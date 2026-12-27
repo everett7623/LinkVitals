@@ -18,7 +18,7 @@ if sys.platform == "win32":
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGIN = ROOT / "linkvitals"
+PLUGIN = ROOT / "src"
 
 
 def count_lines(file_path: Path) -> int:
@@ -51,11 +51,17 @@ def main() -> int:
     class_files = list((PLUGIN / "includes").glob("class-lha-*.php")) if (PLUGIN / "includes").exists() else []
 
     # 统计测试文件
-    test_files = list((ROOT / "tests").rglob("*.php")) if (ROOT / "tests").exists() else []
+    test_files = (
+        sorted((ROOT / "tests").rglob("*.php")) + sorted((ROOT / "tests").rglob("*.js"))
+        if (ROOT / "tests").exists()
+        else []
+    )
     test_lines = sum(count_lines(f) for f in test_files)
 
     # 统计文档
     doc_files = list(ROOT.glob("*.md"))
+    if (ROOT / "docs").exists():
+        doc_files.extend((ROOT / "docs").rglob("*.md"))
     doc_lines = sum(count_lines(f) for f in doc_files)
 
     # 统计工具脚本
@@ -77,9 +83,10 @@ def main() -> int:
     print("文档")
     print("-" * 50)
     print(f"  Markdown 文件:   {len(doc_files):3d} 个  ({doc_lines:,} 行)")
-    for doc in sorted(doc_files):
+    for doc in sorted(doc_files, key=lambda item: item.relative_to(ROOT).as_posix()):
         lines = count_lines(doc)
-        print(f"    - {doc.name:20s} {lines:4d} 行")
+        rel_doc = doc.relative_to(ROOT).as_posix()
+        print(f"    - {rel_doc:42s} {lines:4d} 行")
     print()
 
     print("开发工具")

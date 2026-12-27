@@ -2,7 +2,7 @@
 # This file is distributed under the same license as the LinkVitals package.
 msgid ""
 msgstr ""
-"Project-Id-Version: LinkVitals 0.3.40\n"
+"Project-Id-Version: LinkVitals 0.3.41\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/linkvitals\n"
 "POT-Creation-Date: 2026-07-15 00:00+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
@@ -940,8 +940,8 @@ msgstr ""
 msgid "Sources"
 msgstr ""
 
-#: includes/class-lha-admin.php:580
-msgid "This will remove the link tags from content but keep the anchor text. This action cannot be undone."
+#: includes/class-lha-admin.php:661
+msgid "This will remove the link tags from content but keep the anchor text. A repair snapshot will be saved so you can roll back from Logs if needed."
 msgstr ""
 
 #: includes/class-lha-ai.php:285
