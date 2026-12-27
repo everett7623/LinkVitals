@@ -36,8 +36,8 @@ jobs:
 
       - name: Lint PHP
         run: |
-          find linkvitals tests -type f -name '*.php' -print0 | xargs -0 -n1 php -l
-          php -l generate-mo.php
+          find src tests -type f -name '*.php' -print0 | xargs -0 -n1 php -l
+          php -l tools/generate-mo.php
 
       - name: Run dependency-free contract tests
         run: php tests/run.php
@@ -95,7 +95,7 @@ jobs:
           wp --path="$WP_PATH" config create --dbname=wordpress_tests --dbuser=root --dbpass=root --dbhost=127.0.0.1:3306
           wp --path="$WP_PATH" core install --url=http://localhost --title=LinkVitals --admin_user=admin --admin_password=integration-password --admin_email=admin@example.test --skip-email
           mkdir -p "$WP_PATH/wp-content/plugins/linkvitals"
-          cp -R linkvitals/. "$WP_PATH/wp-content/plugins/linkvitals/"
+          cp -R src/. "$WP_PATH/wp-content/plugins/linkvitals/"
           wp --path="$WP_PATH" plugin activate linkvitals
 
       - name: Run WordPress integration checks
@@ -147,7 +147,7 @@ jobs:
           wp --path="$WP_PATH" core multisite-install --url=http://localhost --title=LinkVitals-Network --admin_user=admin --admin_password=integration-password --admin_email=admin@example.test --skip-email
           wp --path="$WP_PATH" site create --slug=before-activation --title=Before-Activation --email=before@example.test
           mkdir -p "$WP_PATH/wp-content/plugins/linkvitals"
-          cp -R linkvitals/. "$WP_PATH/wp-content/plugins/linkvitals/"
+          cp -R src/. "$WP_PATH/wp-content/plugins/linkvitals/"
           wp --path="$WP_PATH" plugin activate linkvitals --network
           wp --path="$WP_PATH" site create --slug=after-activation --title=After-Activation --email=after@example.test
 

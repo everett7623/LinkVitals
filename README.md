@@ -66,15 +66,17 @@ python tools/package-release.py
 ### Repository Structure
 
 The repository root contains development, test, translation, and packaging
-tools. The installable plugin source is under [`linkvitals/`](linkvitals/).
+tools. The installable plugin source is under [`src/`](src/) (packaged as
+`linkvitals/` inside `linkvitals.zip`).
 
 ```
 LinkVitals/
-├── linkvitals/              # Installable WordPress plugin
+├── src/                     # WordPress plugin source (packaged as linkvitals/)
 │   ├── linkvitals.php       # Main plugin file
 │   ├── includes/            # LHA_* classes
 │   ├── assets/              # Admin CSS/JS
 │   └── languages/           # Translation files
+├── docs/                    # Contributor, publishing, and post-mortem docs
 ├── tools/                   # Development scripts
 │   ├── dev-verify.py        # Code quality checker
 │   ├── i18n-sync.py         # Translation sync

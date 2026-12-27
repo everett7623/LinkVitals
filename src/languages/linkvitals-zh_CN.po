@@ -674,8 +674,8 @@ msgstr "SOCKS5"
 msgid "Sources"
 msgstr "来源"
 
-msgid "This will remove the link tags from content but keep the anchor text. This action cannot be undone."
-msgstr "这会移除内容中的链接标签，但保留锚文本。此操作无法撤销。"
+msgid "This will remove the link tags from content but keep the anchor text. A repair snapshot will be saved so you can roll back from Logs if needed."
+msgstr "这会移除内容中的链接标签，但保留锚文本。系统会保存修复快照，如有需要可在日志页回退。"
 
 msgid "Unknown AI provider."
 msgstr "未知 AI 服务商。"

@@ -90,7 +90,7 @@ linkvitals/
 svn checkout https://plugins.svn.wordpress.org/linkvitals svn-linkvitals
 cd svn-linkvitals
 
-# 1. 把 linkvitals/ 插件源码（含 readme.txt）复制进 trunk/（不含仓库工具文件）
+# 1. 把 src/ 插件源码（含 readme.txt、LICENSE）复制进 trunk/（不含仓库工具文件）
 # 2. 准备目录页素材（可选但强烈建议）：
 #    assets/icon-256.png（或 icon.svg）
 #    assets/banner-772x250.png、assets/banner-1544x500.png（高分屏）
@@ -116,7 +116,7 @@ Stable tag 指向哪个 tag，wordpress.org 就向用户分发哪个版本。
 
    ```bash
    cd svn-linkvitals
-   # 把新版 linkvitals/ 源码同步进 trunk/（删除旧文件后整体替换最稳）
+   # 把新版 src/ 源码同步进 trunk/（删除旧文件后整体替换最稳）
    svn copy trunk tags/<新版本号>
    svn ci -m "Release <新版本号>"
    ```

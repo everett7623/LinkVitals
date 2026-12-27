@@ -1112,7 +1112,11 @@ lha_test(
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'contents: read' ) );
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, "- '8.0'" ) );
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, "- '8.3'" ) );
+        lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, "find src tests -type f -name '*.php'" ) );
+        lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'php -l tools/generate-mo.php' ) );
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'php tests/run.php' ) );
+        lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'php tests/admin-navigation.php' ) );
+        lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'cp -R src/. "$WP_PATH/wp-content/plugins/linkvitals/"' ) );
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'python tools/i18n-sync.py' ) );
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'python tools/generate-mo.py' ) );
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'python tools/package-release.py' ) );

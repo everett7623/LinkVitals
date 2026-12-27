@@ -973,12 +973,16 @@ def check_ci_workflow(reporter: Reporter) -> None:
         "shivammathur/setup-php@v2",
         "- '8.0'",
         "- '8.3'",
+        "find src tests -type f -name '*.php'",
+        "php -l tools/generate-mo.php",
         "php tests/run.php",
+        "php tests/admin-navigation.php",
         "python tools/i18n-sync.py",
         "python tools/generate-mo.py",
         "python tools/package-release.py",
         "python tools/dev-verify.py",
         "git diff --exit-code -- src/languages/linkvitals-zh_CN.mo",
+        'cp -R src/. "$WP_PATH/wp-content/plugins/linkvitals/"',
         "wordpress-integration:",
         "image: mysql:8.0",
         "wordpress: '6.4'",
@@ -1139,7 +1143,7 @@ def run_optional_php_lint(reporter: Reporter) -> None:
     php_files = (
         sorted(PLUGIN.rglob("*.php"))
         + sorted((ROOT / "tests").rglob("*.php"))
-        + [ROOT / "generate-mo.php"]
+        + [ROOT / "tools" / "generate-mo.php"]
     )
     failed = []
 

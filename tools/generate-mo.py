@@ -4,6 +4,7 @@ Generate .mo file from .po file
 Run: python tools/generate-mo.py
 """
 
+from pathlib import Path
 import struct
 import re
 
@@ -105,6 +106,7 @@ def generate_mo(po_file, mo_file):
     print(f"Generated: {mo_file} ({num} strings)")
 
 if __name__ == '__main__':
-    po = 'src/languages/linkvitals-zh_CN.po'
-    mo = 'src/languages/linkvitals-zh_CN.mo'
+    root = Path(__file__).resolve().parents[1]
+    po = root / 'src' / 'languages' / 'linkvitals-zh_CN.po'
+    mo = root / 'src' / 'languages' / 'linkvitals-zh_CN.mo'
     generate_mo(po, mo)

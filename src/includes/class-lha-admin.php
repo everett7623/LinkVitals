@@ -489,7 +489,7 @@ class LHA_Admin {
      * Render bulk action confirmation page (Replace URL / Unlink).
      */
     public function render_bulk_confirm(): void {
-        $bulk_action = sanitize_key( $_GET['lha_bulk_action'] );
+        $bulk_action = sanitize_key( wp_unslash( $_GET['lha_bulk_action'] ) );
         $raw_link_ids = isset( $_GET['link_ids'] ) ? (array) wp_unslash( $_GET['link_ids'] ) : array();
         $link_ids     = array_values( array_filter( array_map( 'absint', $raw_link_ids ) ) );
 
@@ -511,7 +511,7 @@ class LHA_Admin {
                 wp_die( esc_html__( 'Security check failed.', 'linkvitals' ) );
             }
 
-            $posted_ids = isset( $_POST['link_ids'] ) ? array_map( 'absint', (array) wp_unslash( $_POST['link_ids'] ) ) : array();
+            $posted_ids = isset( $_POST['link_ids'] ) ? array_values( array_filter( array_map( 'absint', (array) wp_unslash( $_POST['link_ids'] ) ) ) ) : array();
             $repair     = new LHA_Repair();
             $total_done = 0;
 
@@ -562,7 +562,7 @@ class LHA_Admin {
                 printf(
                     '<p><a href="%s" class="button">%s</a></p>',
                     esc_url( admin_url( 'admin.php?page=lha-dashboard&tab=report' ) ),
-                        esc_html__( 'Back to Report', 'linkvitals' )
+                    esc_html__( 'Back to Report', 'linkvitals' )
                 );
                 return;
             }
@@ -658,7 +658,7 @@ class LHA_Admin {
                         <a href="<?php echo esc_url( admin_url( 'admin.php?page=lha-dashboard&tab=report' ) ); ?>" class="button"><?php esc_html_e( 'Cancel', 'linkvitals' ); ?></a>
                     </p>
                 <?php else : ?>
-                    <p class="description"><?php esc_html_e( 'This will remove the link tags from content but keep the anchor text. This action cannot be undone.', 'linkvitals' ); ?></p>
+                    <p class="description"><?php esc_html_e( 'This will remove the link tags from content but keep the anchor text. A repair snapshot will be saved so you can roll back from Logs if needed.', 'linkvitals' ); ?></p>
                     <p class="submit">
                         <input type="submit" name="lha_bulk_confirm_submit" class="button button-primary" value="<?php esc_attr_e( 'Confirm Unlink', 'linkvitals' ); ?>" />
                         <a href="<?php echo esc_url( admin_url( 'admin.php?page=lha-dashboard&tab=report' ) ); ?>" class="button"><?php esc_html_e( 'Cancel', 'linkvitals' ); ?></a>
