@@ -4,7 +4,7 @@ Tags: broken links, link checker, seo, 404, redirect
 Requires at least: 6.4
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 0.3.41
+Stable tag: 0.3.42
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -106,6 +106,9 @@ then install `linkvitals.zip` and activate LinkVitals. Do not activate both
 folders at the same time. Existing `lha_*` data and settings remain compatible.
 
 == Changelog ==
+
+= 0.3.42 =
+* Upgrades GitHub Actions CI workflows (`checkout`, `setup-python`, and `setup-node`) to v7 on the Node 24 runner runtime
 
 = 0.3.41 =
 * Moves LinkVitals to its own top-level admin menu and preserves old Tools links, query parameters, and form submissions
@@ -402,6 +405,9 @@ folders at the same time. Existing `lha_*` data and settings remain compatible.
 * Settings page
 
 == Upgrade Notice ==
+
+= 0.3.42 =
+Maintenance release updating CI workflow actions to v7; no plugin runtime changes.
 
 = 0.3.41 =
 Open LinkVitals directly from the admin sidebar. Existing Tools links remain compatible; bulk confirmation redirects and scan continuation after dashboard reloads are fixed.

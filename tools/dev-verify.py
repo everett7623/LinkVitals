@@ -968,8 +968,9 @@ def check_ci_workflow(reporter: Reporter) -> None:
     workflow = read_text(CI_WORKFLOW)
     required = (
         "permissions:\n  contents: read",
-        "actions/checkout@v6",
-        "actions/setup-python@v6",
+        "actions/checkout@v7",
+        "actions/setup-python@v7",
+        "actions/setup-node@v7",
         "shivammathur/setup-php@v2",
         "- '8.0'",
         "- '8.3'",

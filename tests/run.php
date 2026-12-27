@@ -1110,6 +1110,9 @@ lha_test(
 
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'permissions:' ) );
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'contents: read' ) );
+        lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'actions/checkout@v7' ) );
+        lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'actions/setup-python@v7' ) );
+        lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, 'actions/setup-node@v7' ) );
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, "- '8.0'" ) );
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, "- '8.3'" ) );
         lha_assert_same( true, is_string( $workflow ) && str_contains( $workflow, "find src tests -type f -name '*.php'" ) );
