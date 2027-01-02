@@ -2,7 +2,7 @@
 # This file is distributed under the same license as the LinkVitals package.
 msgid ""
 msgstr ""
-"Project-Id-Version: LinkVitals 0.3.42\n"
+"Project-Id-Version: LinkVitals 0.3.43\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/linkvitals\n"
 "POT-Creation-Date: 2026-07-15 00:00+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
@@ -1493,4 +1493,38 @@ msgstr ""
 
 #: includes/class-lha-settings.php:203
 msgid "The %s API key was not saved because this site is missing the AUTH_KEY constant in wp-config.php."
+msgstr ""
+
+# Source strings synced by tools/i18n-sync.py
+
+#: includes/class-lha-admin.php:187
+msgid "A scan is already in progress or paused."
+msgstr ""
+
+#: includes/class-lha-admin.php:1552
+msgid "Failed to clear plugin database tables."
+msgstr ""
+
+#: includes/class-lha-exporter.php:64
+msgid "Failed to open CSV output stream."
+msgstr ""
+
+#: includes/class-lha-admin.php:186
+msgid "No actionable link issues found to recheck."
+msgstr ""
+
+#: includes/class-lha-admin.php:185
+msgid "No new or updated content found since the last completed scan."
+msgstr ""
+
+#: includes/class-lha-settings.php:538
+msgid "Remove stored Claude API key"
+msgstr ""
+
+#: includes/class-lha-settings.php:511
+msgid "Remove stored OpenAI API key"
+msgstr ""
+
+#: includes/class-lha-admin.php:201
+msgid "Remove this link tag from source content while keeping its anchor text?"
 msgstr ""

@@ -60,6 +60,9 @@ class LHA_Exporter {
         header( 'Cache-Control: must-revalidate, post-check=0, pre-check=0' );
 
         $output = fopen( 'php://output', 'w' );
+        if ( false === $output ) {
+            wp_die( esc_html__( 'Failed to open CSV output stream.', 'linkvitals' ) );
+        }
 
         // UTF-8 BOM for Excel compatibility.
         fwrite( $output, "\xEF\xBB\xBF" );

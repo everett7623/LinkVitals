@@ -139,7 +139,7 @@ class LHA_SEO_Checker {
                     COUNT(*) AS total_external,
                     COALESCE(SUM(CASE WHEN o.raw_html NOT LIKE %s THEN 1 ELSE 0 END), 0) AS missing_nofollow,
                     COALESCE(SUM(CASE
-                        WHEN o.raw_html LIKE %s
+                        WHEN (o.raw_html LIKE %s OR o.raw_html LIKE %s)
                          AND (o.raw_html NOT LIKE %s OR o.raw_html NOT LIKE %s)
                         THEN 1 ELSE 0
                     END), 0) AS missing_noopener_noreferrer,
@@ -149,6 +149,7 @@ class LHA_SEO_Checker {
                  WHERE l.link_type = %s AND o.html_tag = %s AND l.is_ignored = 0",
                 '%nofollow%',
                 '%target="_blank"%',
+                "%target='_blank'%",
                 '%noopener%',
                 '%noreferrer%',
                 'http://%',
@@ -198,8 +199,9 @@ class LHA_SEO_Checker {
                 break;
 
             case 'missing_noopener_noreferrer':
-                $where_extra  = ' AND o.raw_html LIKE %s AND ( o.raw_html NOT LIKE %s OR o.raw_html NOT LIKE %s )';
+                $where_extra   = ' AND ( o.raw_html LIKE %s OR o.raw_html LIKE %s ) AND ( o.raw_html NOT LIKE %s OR o.raw_html NOT LIKE %s )';
                 $base_values[] = '%target="_blank"%';
+                $base_values[] = "%target='_blank'%";
                 $base_values[] = '%noopener%';
                 $base_values[] = '%noreferrer%';
                 break;

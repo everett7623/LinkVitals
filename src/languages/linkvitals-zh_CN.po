@@ -2,7 +2,7 @@
 # This file is distributed under the same license as the LinkVitals package.
 msgid ""
 msgstr ""
-"Project-Id-Version: LinkVitals 0.3.42\n"
+"Project-Id-Version: LinkVitals 0.3.43\n"
 "POT-Creation-Date: 2026-07-15 00:00+0000\n"
 "PO-Revision-Date: 2026-07-15 00:00+0000\n"
 "Language: zh_CN\n"
@@ -1086,3 +1086,29 @@ msgstr "修复记录的来源类型与当前文章类型不再匹配。"
 
 msgid "The %s API key was not saved because this site is missing the AUTH_KEY constant in wp-config.php."
 msgstr "%s API 密钥未保存，因为本站缺少 wp-config.php 中的 AUTH_KEY 常量。"
+
+# Source strings synced by tools/i18n-sync.py
+
+msgid "A scan is already in progress or paused."
+msgstr "当前已有正在运行或已暂停的扫描任务。"
+
+msgid "Failed to clear plugin database tables."
+msgstr "清空插件数据库表失败。"
+
+msgid "Failed to open CSV output stream."
+msgstr "无法打开 CSV 输出流。"
+
+msgid "No actionable link issues found to recheck."
+msgstr "未找到需要重新检测的链接问题。"
+
+msgid "No new or updated content found since the last completed scan."
+msgstr "自上次完成扫描以来未发现新增或更新的内容。"
+
+msgid "Remove stored Claude API key"
+msgstr "清除已保存的 Claude API 密钥"
+
+msgid "Remove stored OpenAI API key"
+msgstr "清除已保存的 OpenAI API 密钥"
+
+msgid "Remove this link tag from source content while keeping its anchor text?"
+msgstr "确定从源内容中移除该链接标签并保留锚文本吗？"

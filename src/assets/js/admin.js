@@ -144,7 +144,7 @@
                 e.preventDefault();
                 e.stopPropagation();
                 var $wrap = $(this).closest('.lha-inline-edit');
-                var oldUrl = $wrap.data('old-url');
+                var oldUrl = $wrap.attr('data-old-url') || $wrap.data('old-url');
                 var newUrl = $wrap.find('.lha-new-url-input').val().trim();
                 var $status = $wrap.find('.lha-inline-status');
 
@@ -176,11 +176,30 @@
         },
 
         /**
+         * Display a non-blocking scan status notice on the dashboard.
+         */
+        showScanNotice: function(message, isError) {
+            var $notice = $('#lha-scan-notice');
+            if (!$notice.length) {
+                return;
+            }
+            if (!message) {
+                $notice.text('').hide();
+                return;
+            }
+            $notice
+                .text(message)
+                .css('color', isError ? '#d63638' : '#646970')
+                .show();
+        },
+
+        /**
          * Start a scan via AJAX
          */
         startScan: function(type) {
             var self = this;
             var controlRevision = ++this.controlRevision;
+            this.showScanNotice('');
 
             $.ajax({
                 url: lhaAdmin.ajaxUrl,
@@ -197,16 +216,33 @@
                     if (controlRevision !== self.controlRevision) {
                         return;
                     }
-                    if (response.success) {
+                    if (!response.success) {
+                        var errMsg = (response.data && response.data.message) ? response.data.message : lhaAdmin.i18n.error;
+                        self.showScanNotice(errMsg, true);
+                        return;
+                    }
+
+                    var status = response.data && response.data.status;
+                    if (status === 'started') {
                         self.isScanning = true;
                         $('#lha-scan-progress').show();
                         $('#lha-btn-pause').show();
                         $('#lha-btn-resume').hide();
                         self.startPolling();
                         self.processBatch(); // Start processing immediately
+                        return;
+                    }
+
+                    if (status === 'no_new_content') {
+                        self.showScanNotice(lhaAdmin.i18n.scan_no_new_content || 'No new or updated content found.', false);
+                    } else if (status === 'no_broken_links') {
+                        self.showScanNotice(lhaAdmin.i18n.scan_no_broken_links || 'No actionable link issues found.', false);
+                    } else if (status === 'already_running') {
+                        self.showScanNotice(lhaAdmin.i18n.scan_already_running || 'A scan is already in progress.', true);
                     }
                 },
-                error: function() {
+                error: function(xhr) {
+                    self.showScanNotice(LHA.getAjaxErrorMessage(xhr, lhaAdmin.i18n.error), true);
                     console.error('Scan start failed');
                 },
                 complete: function() {
@@ -515,8 +551,8 @@
          * Replace a redirect URL with its final destination (one-click)
          */
         replaceUrl: function($el) {
-            var oldUrl = $el.data('old-url');
-            var newUrl = $el.data('new-url');
+            var oldUrl = $el.attr('data-old-url') || $el.data('old-url');
+            var newUrl = $el.attr('data-new-url') || $el.data('new-url');
 
             if (!oldUrl || !newUrl) {
                 $el.text(lhaAdmin.i18n.invalid_url).css('color', '#d63638');
@@ -595,6 +631,15 @@
          * Unlink a URL (remove <a> tag, keep text)
          */
         unlinkUrl: function(linkId, $el) {
+            if ($el.data('lha-unlinking')) {
+                return;
+            }
+            if (!window.confirm(lhaAdmin.i18n.unlink_confirm || lhaAdmin.i18n.confirm)) {
+                return;
+            }
+
+            $el.data('lha-unlinking', true);
+
             $.ajax({
                 url: lhaAdmin.ajaxUrl,
                 type: 'POST',
@@ -608,10 +653,12 @@
                         $el.text(lhaAdmin.i18n.unlink_done_count.replace('%d', response.data.unlinked)).css('color', '#00a32a');
                         location.reload();
                     } else {
+                        $el.data('lha-unlinking', false);
                         $el.text(response.data.message || lhaAdmin.i18n.unlink_failed).css('color', '#d63638');
                     }
                 },
                 error: function(xhr) {
+                    $el.data('lha-unlinking', false);
                     $el.text(LHA.getAjaxErrorMessage(xhr, lhaAdmin.i18n.unlink_failed)).css('color', '#d63638');
                 }
             });

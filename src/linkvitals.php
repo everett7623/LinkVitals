@@ -3,7 +3,7 @@
  * Plugin Name: LinkVitals – Link Health & SEO Auditor
  * Plugin URI: https://github.com/everett7623/LinkVitals
  * Description: Comprehensive link health audit plugin for WordPress. Detects broken links, redirects, timeouts, SSL errors, orphaned pages, and SEO link risks across posts, pages, menus, and custom post types.
- * Version: 0.3.42
+ * Version: 0.3.43
  * Requires at least: 6.4
  * Requires PHP: 8.0
  * Author: everettlabs
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'LHA_VERSION', '0.3.42' );
+define( 'LHA_VERSION', '0.3.43' );
 define( 'LHA_PLUGIN_FILE', __FILE__ );
 define( 'LHA_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'LHA_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -85,7 +85,6 @@ final class LinkVitals_Plugin {
         // Initialize admin
         if ( is_admin() ) {
             new LHA_Admin();
-            new LHA_Settings();
         }
 
         // Initialize cron
@@ -152,6 +151,11 @@ final class LinkVitals_Plugin {
      * Load plugin text domain for translations
      */
     public function load_textdomain(): void {
+        // Keep public front-end requests free of plugin disk I/O and option writes.
+        if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+            return;
+        }
+
         $settings = get_option( 'lha_settings', false );
         if ( is_array( $settings ) ) {
             $settings = $this->migrate_legacy_language_setting( $settings );

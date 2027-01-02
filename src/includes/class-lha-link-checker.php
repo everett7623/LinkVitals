@@ -75,28 +75,37 @@ class LHA_Link_Checker {
             return $result;
         }
 
-        // Set up proxy if enabled.
-        if ( ! empty( $settings['proxy_enabled'] ) && ! empty( $settings['proxy_host'] ) && ! empty( $settings['proxy_port'] ) ) {
-            $this->setup_proxy( $settings );
-        }
+        $is_internal = self::is_internal_url( $url );
 
         // Apply rate limiting for external domains.
         $this->rate_limit( $url );
 
         $start_time = microtime( true );
 
-        // Try HEAD request first.
-        $response = $this->do_request( 'HEAD', $url, $timeout, $max_redirects );
+        // Set up proxy only for external requests, always tearing down in finally.
+        $proxy_active = false;
+        if ( ! $is_internal && ! empty( $settings['proxy_enabled'] ) && ! empty( $settings['proxy_host'] ) && ! empty( $settings['proxy_port'] ) ) {
+            $this->setup_proxy( $settings );
+            $proxy_active = true;
+        }
 
-        // If HEAD fails with 405 Method Not Allowed or 403 Forbidden, fall back to GET.
-        if ( is_wp_error( $response ) || in_array( wp_remote_retrieve_response_code( $response ), array( 405, 403 ), true ) ) {
-            $response = $this->do_request( 'GET', $url, $timeout, $max_redirects );
+        try {
+            // Try HEAD request first.
+            $response = $this->do_request( 'HEAD', $url, $timeout, $max_redirects );
+
+            // Fall back to GET only when HEAD is rejected by method/policy or
+            // fails with a non-terminal transport error (avoid doubling timeouts,
+            // DNS failures, SSL failures, or connection-refused waits).
+            if ( $this->should_fallback_to_get( $response ) ) {
+                $response = $this->do_request( 'GET', $url, $timeout, $max_redirects );
+            }
+        } finally {
+            if ( $proxy_active ) {
+                $this->teardown_proxy();
+            }
         }
 
         $result['response_time'] = round( ( microtime( true ) - $start_time ) * 1000, 2 );
-
-        // Tear down proxy filter after requests complete.
-        $this->teardown_proxy();
 
         // Handle WP_Error (connection failures, SSL errors, timeouts, DNS errors).
         if ( is_wp_error( $response ) ) {
@@ -220,13 +229,66 @@ class LHA_Link_Checker {
             ),
         );
 
+        $use_safe = ! self::is_internal_url( $url );
+        if ( function_exists( 'apply_filters' ) ) {
+            $use_safe = (bool) apply_filters( 'lha_use_safe_remote_request', $use_safe, $url );
+        }
+
         if ( 'HEAD' === $method ) {
+            if ( $use_safe && function_exists( 'wp_safe_remote_head' ) ) {
+                return wp_safe_remote_head( $url, $args );
+            }
             return wp_remote_head( $url, $args );
         }
 
         // For GET, limit response body size — we only need headers.
         $args['limit_response_size'] = 1024;
+        if ( $use_safe && function_exists( 'wp_safe_remote_get' ) ) {
+            return wp_safe_remote_get( $url, $args );
+        }
         return wp_remote_get( $url, $args );
+    }
+
+    /**
+     * Decide whether a failed or rejected HEAD response warrants a GET retry.
+     */
+    private function should_fallback_to_get( mixed $response ): bool {
+        if ( is_wp_error( $response ) ) {
+            $message = strtolower( $response->get_error_message() );
+            $code    = strtolower( (string) $response->get_error_code() );
+
+            // Terminal network/policy errors will not recover by switching to GET.
+            $non_retryable = array(
+                'timed out',
+                'timeout',
+                'curl error 28',
+                'resolve host',
+                'curl error 6',
+                'name or service not known',
+                'ssl',
+                'certificate',
+                'curl error 60',
+                'curl error 51',
+                'curl error 35',
+                'connection refused',
+                'curl error 7',
+                'valid url was not provided',
+            );
+
+            if ( 'http_request_not_executed' === $code ) {
+                return false;
+            }
+
+            foreach ( $non_retryable as $marker ) {
+                if ( str_contains( $message, $marker ) ) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return in_array( (int) wp_remote_retrieve_response_code( $response ), array( 400, 403, 405, 501 ), true );
     }
 
     /**
@@ -570,6 +632,27 @@ class LHA_Link_Checker {
         if ( $this->proxy_filter ) {
             remove_action( 'http_api_curl', $this->proxy_filter, 10 );
             $this->proxy_filter = null;
+        }
+    }
+
+    /**
+     * Execute a callback with the configured HTTP proxy temporarily attached.
+     *
+     * @param array    $settings Plugin settings array.
+     * @param callable $callback Operation performing HTTP requests.
+     * @return mixed Return value of $callback.
+     */
+    public static function with_proxy( array $settings, callable $callback ): mixed {
+        if ( empty( $settings['proxy_enabled'] ) || empty( $settings['proxy_host'] ) || empty( $settings['proxy_port'] ) ) {
+            return $callback();
+        }
+
+        $checker = new self();
+        $checker->setup_proxy( $settings );
+        try {
+            return $callback();
+        } finally {
+            $checker->teardown_proxy();
         }
     }
 

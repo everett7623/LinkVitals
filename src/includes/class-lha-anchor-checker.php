@@ -19,17 +19,21 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class LHA_Anchor_Checker {
 
+    /** Maximum response size read when verifying remote HTML anchors (2 MB). */
+    private const MAX_RESPONSE_BYTES = 2097152;
+
     /**
      * Check if an anchor fragment exists in the target page.
      *
      * Parses the URL to extract the fragment, retrieves the target page content
-     * (from DB for internal links or via wp_remote_get for external), and searches
-     * for an element with id or name attribute matching the fragment (case-sensitive).
+     * (from DB for internal links or via WordPress HTTP API for external), and
+     * searches for an element with id or name attribute matching the fragment.
      *
-     * @param string $url Full URL with #fragment.
+     * @param string $url      Full URL with #fragment.
+     * @param array  $settings Optional plugin settings for timeout, redirects, and proxy.
      * @return array Check result with keys: status, error_type, http_code.
      */
-    public function check_anchor( string $url ): array {
+    public function check_anchor( string $url, array $settings = array() ): array {
         // Parse URL to extract the fragment.
         $parsed = wp_parse_url( $url );
 
@@ -73,12 +77,42 @@ class LHA_Anchor_Checker {
             );
         }
 
-        // External or unresolvable URL — fetch via HTTP.
-        $response = wp_remote_get( $base_url, array(
-            'timeout'    => 8,
-            'user-agent' => 'LinkVitals/1.0',
-            'sslverify'  => true,
-        ) );
+        if ( empty( $settings ) && function_exists( 'get_option' ) ) {
+            $settings = get_option( 'lha_settings', array() );
+        }
+
+        $timeout       = isset( $settings['http_timeout'] ) ? min( 30, max( 1, absint( $settings['http_timeout'] ) ) ) : 8;
+        $max_redirects = isset( $settings['max_redirects'] ) ? min( 10, max( 1, absint( $settings['max_redirects'] ) ) ) : 5;
+        $is_internal   = LHA_Link_Checker::is_internal_url( $base_url );
+        $use_safe      = ! $is_internal;
+        if ( function_exists( 'apply_filters' ) ) {
+            $use_safe = (bool) apply_filters( 'lha_use_safe_remote_request', $use_safe, $base_url );
+        }
+
+        $request_args = array(
+            'timeout'             => $timeout,
+            'redirection'         => $max_redirects,
+            'limit_response_size' => self::MAX_RESPONSE_BYTES,
+            'user-agent'          => sprintf(
+                'Mozilla/5.0 (compatible; LinkVitals/%s; +https://github.com/everett7623/LinkVitals)',
+                defined( 'LHA_VERSION' ) ? LHA_VERSION : '1.0'
+            ),
+            'sslverify'           => true,
+            'headers'             => array(
+                'Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            ),
+        );
+
+        $fetch = static function() use ( $base_url, $request_args, $use_safe ) {
+            if ( $use_safe && function_exists( 'wp_safe_remote_get' ) ) {
+                return wp_safe_remote_get( $base_url, $request_args );
+            }
+            return wp_remote_get( $base_url, $request_args );
+        };
+
+        $response = $is_internal
+            ? $fetch()
+            : LHA_Link_Checker::with_proxy( $settings, $fetch );
 
         if ( is_wp_error( $response ) ) {
             return array(
@@ -88,9 +122,18 @@ class LHA_Anchor_Checker {
             );
         }
 
-        $code = wp_remote_retrieve_response_code( $response );
+        $code = (int) wp_remote_retrieve_response_code( $response );
 
         if ( $code < 200 || $code >= 400 ) {
+            return array(
+                'status'     => 'broken',
+                'error_type' => 'broken_anchor',
+                'http_code'  => $code,
+            );
+        }
+
+        $content_type = strtolower( (string) wp_remote_retrieve_header( $response, 'content-type' ) );
+        if ( '' !== $content_type && ! str_contains( $content_type, 'html' ) && ! str_contains( $content_type, 'xml' ) ) {
             return array(
                 'status'     => 'broken',
                 'error_type' => 'broken_anchor',
@@ -143,20 +186,17 @@ class LHA_Anchor_Checker {
         libxml_clear_errors();
         libxml_use_internal_errors( $previous_errors );
 
-        $xpath = new DOMXPath( $dom );
+        $xpath   = new DOMXPath( $dom );
+        $literal = $this->escape_xpath_value( $fragment );
 
         // Search for id="fragment" (case-sensitive).
-        $by_id = $xpath->query(
-            sprintf( '//*[@id="%s"]', $this->escape_xpath_value( $fragment ) )
-        );
+        $by_id = $xpath->query( sprintf( '//*[@id=%s]', $literal ) );
         if ( $by_id && $by_id->length > 0 ) {
             return true;
         }
 
         // Search for name="fragment" (case-sensitive, legacy HTML anchors).
-        $by_name = $xpath->query(
-            sprintf( '//*[@name="%s"]', $this->escape_xpath_value( $fragment ) )
-        );
+        $by_name = $xpath->query( sprintf( '//*[@name=%s]', $literal ) );
         if ( $by_name && $by_name->length > 0 ) {
             return true;
         }
@@ -199,7 +239,7 @@ class LHA_Anchor_Checker {
         // Anchor checking is enabled — verify each link.
         foreach ( $links as $link ) {
             $link_id = (int) $link['id'];
-            $result  = $this->check_anchor( $link['url'] );
+            $result  = $this->check_anchor( $link['url'], $settings );
 
             $results[ $link_id ] = $result;
 
@@ -230,19 +270,34 @@ class LHA_Anchor_Checker {
     }
 
     /**
-     * Escape a string for safe use in an XPath expression attribute value.
+     * Build a safe XPath string literal for an arbitrary fragment value.
      *
-     * Handles the case where the fragment contains double quotes by using
-     * the XPath concat() function to build the string safely.
+     * Handles single quotes, double quotes, and combinations of both via
+     * XPath concat() so attribute comparisons remain exact.
      *
-     * @param string $value The value to escape.
-     * @return string Escaped value safe for XPath attribute selector.
+     * @param string $value The raw fragment value.
+     * @return string XPath string expression safe for attribute comparison.
      */
     private function escape_xpath_value( string $value ): string {
         if ( ! str_contains( $value, '"' ) ) {
-            return $value;
+            return '"' . $value . '"';
         }
 
-        return str_replace( '"', '&quot;', $value );
+        if ( ! str_contains( $value, "'" ) ) {
+            return "'" . $value . "'";
+        }
+
+        $parts  = explode( '"', $value );
+        $tokens = array();
+        foreach ( $parts as $index => $part ) {
+            if ( '' !== $part ) {
+                $tokens[] = '"' . $part . '"';
+            }
+            if ( $index < count( $parts ) - 1 ) {
+                $tokens[] = '\'"\'';
+            }
+        }
+
+        return 'concat(' . implode( ', ', $tokens ) . ')';
     }
 }

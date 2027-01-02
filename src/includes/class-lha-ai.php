@@ -148,24 +148,6 @@ class LHA_AI {
     }
 
     /**
-     * Analyze a broken link and get AI suggestions
-     *
-     * @param array $link  Link record from DB
-     * @param array $occurrences  Occurrence records
-     * @return array{success: bool, suggestion: string, explanation: string, error?: string}
-     */
-    public function analyze_link( array $link, array $occurrences = array() ): array {
-        if ( ! self::is_available() ) {
-            return array( 'success' => false, 'error' => __( 'AI not configured. Please set an API key in Settings.', 'linkvitals' ) );
-        }
-
-        $context = $this->build_link_context( $link, $occurrences );
-        $prompt  = $this->build_analysis_prompt( $context );
-
-        return $this->call_api( $prompt );
-    }
-
-    /**
      * Rank server-approved source pages for an orphaned target page.
      *
      * The model receives numeric candidate IDs only. The caller must still
@@ -248,123 +230,20 @@ PROMPT;
     }
 
     /**
-     * Batch analyze broken links (returns suggestions for multiple links)
-     *
-     * @param array $links Array of link records
-     * @return array Results keyed by link ID
-     */
-    public function analyze_batch( array $links ): array {
-        if ( ! self::is_available() ) {
-            return array();
-        }
-
-        $results = array();
-
-        // Process in small batches to stay within token limits
-        $chunks = array_chunk( $links, 5 );
-
-        foreach ( $chunks as $chunk ) {
-            $context = $this->build_batch_context( $chunk );
-            $prompt  = $this->build_batch_prompt( $context );
-            $result  = $this->call_api( $prompt );
-
-            if ( $result['success'] ) {
-                // Parse JSON response from AI
-                $parsed = json_decode( $result['raw'] ?? '', true );
-                if ( is_array( $parsed ) ) {
-                    foreach ( $parsed as $link_id => $suggestion ) {
-                        $results[ (int) $link_id ] = $suggestion;
-                    }
-                }
-            }
-        }
-
-        return $results;
-    }
-
-    /**
-     * Build context string for a single link
-     */
-    private function build_link_context( array $link, array $occurrences ): string {
-        $site_url = home_url();
-        $context  = "Site: {$site_url}\n";
-        $context .= "Broken URL: {$link['url']}\n";
-        $context .= "Status: HTTP {$link['http_code']} ({$link['status']})\n";
-        $context .= "Link type: {$link['link_type']}\n";
-
-        if ( ! empty( $link['final_url'] ) ) {
-            $context .= "Redirects to: {$link['final_url']}\n";
-        }
-
-        if ( ! empty( $occurrences ) ) {
-            $occ = $occurrences[0];
-            $context .= "Found in: {$occ['source_title']}\n";
-            $context .= "Anchor text: {$occ['anchor_text']}\n";
-        }
-
-        return $context;
-    }
-
-    /**
-     * Build context for batch analysis
-     */
-    private function build_batch_context( array $links ): string {
-        $context = "Site: " . home_url() . "\n\nBroken links to analyze:\n";
-        foreach ( $links as $link ) {
-            $occurrences = LHA_DB::get_occurrences( (int) $link['id'] );
-            $anchor      = ! empty( $occurrences ) ? $occurrences[0]['anchor_text'] : '';
-            $context .= "ID {$link['id']}: {$link['url']} (HTTP {$link['http_code']}, anchor: \"{$anchor}\")\n";
-        }
-        return $context;
-    }
-
-    /**
-     * Build prompt for single link analysis
-     */
-    private function build_analysis_prompt( string $context ): string {
-        $lang = $this->get_response_language();
-        return <<<PROMPT
-You are a WordPress SEO and link health expert. Analyze this broken link and provide actionable suggestions.
-
-{$context}
-
-Please respond in {$lang} with:
-1. **Explanation**: Why this link is likely broken (1-2 sentences)
-2. **Suggestion**: What action to take (replace with a specific URL, unlink, or update anchor text)
-3. **New URL** (if applicable): Suggest a replacement URL or leave blank
-
-Keep your response concise and practical. Format as plain text, no markdown headers.
-PROMPT;
-    }
-
-    /**
-     * Build prompt for batch analysis
-     */
-    private function build_batch_prompt( string $context ): string {
-        $lang = $this->get_response_language();
-        return <<<PROMPT
-You are a WordPress SEO expert. Analyze these broken links and suggest fixes.
-
-{$context}
-
-Respond ONLY with valid JSON (no markdown, no explanation outside JSON):
-{
-  "LINK_ID": {
-    "explanation": "brief reason why broken",
-    "action": "replace|unlink|ignore",
-    "new_url": "https://... or empty string"
-  }
-}
-
-Respond in {$lang}.
-PROMPT;
-    }
-
-    /**
-     * Determine response language based on WordPress locale
+     * Determine response language based on plugin language setting or WordPress locale.
      */
     private function get_response_language(): string {
-        $locale = get_locale();
+        $settings = get_option( 'lha_settings', array() );
+        $language = is_array( $settings ) ? strtolower( str_replace( '-', '_', (string) ( $settings['language'] ?? 'auto' ) ) ) : 'auto';
+
+        if ( 'zh_cn' === $language ) {
+            return 'Chinese (Simplified)';
+        }
+        if ( 'en_us' === $language ) {
+            return 'English';
+        }
+
+        $locale = strtolower( str_replace( '-', '_', get_locale() ) );
         if ( str_starts_with( $locale, 'zh' ) ) {
             return 'Chinese (Simplified)';
         }
@@ -427,16 +306,22 @@ PROMPT;
             );
         }
 
-        $body = wp_json_encode( $request );
+        $body     = wp_json_encode( $request );
+        $settings = get_option( 'lha_settings', array() );
 
-        $response = wp_remote_post( self::OPENAI_API_URL, array(
-            'timeout' => 30,
-            'headers' => array(
-                'Authorization' => 'Bearer ' . $api_key,
-                'Content-Type'  => 'application/json',
-            ),
-            'body' => $body,
-        ) );
+        $response = LHA_Link_Checker::with_proxy(
+            is_array( $settings ) ? $settings : array(),
+            static function() use ( $api_key, $body ) {
+                return wp_remote_post( self::OPENAI_API_URL, array(
+                    'timeout' => 30,
+                    'headers' => array(
+                        'Authorization' => 'Bearer ' . $api_key,
+                        'Content-Type'  => 'application/json',
+                    ),
+                    'body' => $body,
+                ) );
+            }
+        );
 
         return $this->parse_openai_response( $response );
     }
@@ -469,17 +354,23 @@ PROMPT;
             );
         }
 
-        $body = wp_json_encode( $request );
+        $body     = wp_json_encode( $request );
+        $settings = get_option( 'lha_settings', array() );
 
-        $response = wp_remote_post( self::CLAUDE_API_URL, array(
-            'timeout' => 30,
-            'headers' => array(
-                'x-api-key'         => $api_key,
-                'anthropic-version' => self::CLAUDE_API_VERSION,
-                'Content-Type'      => 'application/json',
-            ),
-            'body' => $body,
-        ) );
+        $response = LHA_Link_Checker::with_proxy(
+            is_array( $settings ) ? $settings : array(),
+            static function() use ( $api_key, $body ) {
+                return wp_remote_post( self::CLAUDE_API_URL, array(
+                    'timeout' => 30,
+                    'headers' => array(
+                        'x-api-key'         => $api_key,
+                        'anthropic-version' => self::CLAUDE_API_VERSION,
+                        'Content-Type'      => 'application/json',
+                    ),
+                    'body' => $body,
+                ) );
+            }
+        );
 
         return $this->parse_claude_response( $response );
     }

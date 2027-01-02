@@ -184,7 +184,9 @@ Activation and cron:
 Repair safety:
 
 - Repair actions check the post-level `edit_post` capability before modifying
-  source post content, and only edit supported post-content objects.
+  source post content, pass `wp_slash()` to `wp_update_post()` so backslashes
+  (Gutenberg JSON escapes, code blocks) are preserved and rollback hashes match,
+  and only edit supported post-content objects.
 - Replacements are bounded to exact URL tokens so longer URLs sharing a prefix
   are not corrupted.
 - A rollback snapshot must be persisted before any content write, and rollback
@@ -347,7 +349,6 @@ Default keys include:
 - `check_images`
 - `check_media`
 - `check_anchors`
-- `check_nofollow`
 - `ignore_domains`
 - `ignore_patterns`
 - `email_notifications`
@@ -414,8 +415,6 @@ Current actions include:
 - `lha_repair_image_variant`
 - `lha_unlink`
 - `lha_rollback_repair`
-- `lha_get_replace_preview`
-- `lha_ai_analyze`
 - `lha_ai_test`
 - `lha_ai_orphan_trigger`
 - `lha_ai_orphan_status`

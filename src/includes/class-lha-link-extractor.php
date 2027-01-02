@@ -214,31 +214,100 @@ class LHA_Link_Extractor {
 
 				$raw_html = $this->get_outer_html( $dom, $element );
 
-				// Parse srcset: comma-separated entries of "url [descriptor]".
-				$entries = explode( ',', $srcset );
-				foreach ( $entries as $entry ) {
-					$entry = trim( $entry );
-					if ( empty( $entry ) ) {
-						continue;
-					}
-
-					// Split on whitespace — first part is the URL.
-					$parts = preg_split( '/\s+/', $entry, 2 );
-					if ( ! empty( $parts[0] ) ) {
-						$links[] = array(
-							'url'            => trim( $parts[0] ),
-							'html_tag'       => $tag,
-							'attribute_name' => 'srcset',
-							'anchor_text'    => $anchor_text,
-							'raw_html'       => $raw_html,
-							'link_type'      => '',
-						);
-					}
+				foreach ( self::parse_srcset_entries( $srcset ) as $entry ) {
+					$links[] = array(
+						'url'            => $entry['url'],
+						'html_tag'       => $tag,
+						'attribute_name' => 'srcset',
+						'anchor_text'    => $anchor_text,
+						'raw_html'       => $raw_html,
+						'link_type'      => '',
+					);
 				}
 			}
 		}
 
 		return $links;
+	}
+
+	/**
+	 * Parse an HTML srcset attribute into URL/descriptor pairs while preserving
+	 * commas embedded inside CDN image-transformation URLs.
+	 *
+	 * @param string $srcset Raw srcset attribute value.
+	 * @return array<int, array{url: string, descriptor: string}>
+	 */
+	public static function parse_srcset_entries( string $srcset ): array {
+		$entries = array();
+		$length  = strlen( $srcset );
+		$pos     = 0;
+
+		while ( $pos < $length ) {
+			// Skip leading ASCII whitespace and empty comma separators.
+			while ( $pos < $length && ( ctype_space( $srcset[ $pos ] ) || ',' === $srcset[ $pos ] ) ) {
+				$pos++;
+			}
+
+			if ( $pos >= $length ) {
+				break;
+			}
+
+			// Collect URL token: commas inside URLs (e.g. width=800,quality=80)
+			// remain part of the URL unless the comma ends the candidate (followed
+			// by whitespace, end-of-string, or another explicit URL scheme).
+			$url_start = $pos;
+			$has_comma_terminator = false;
+			while ( $pos < $length ) {
+				$char = $srcset[ $pos ];
+				if ( ctype_space( $char ) ) {
+					break;
+				}
+				if ( ',' === $char ) {
+					$next_pos = $pos + 1;
+					if (
+						$next_pos >= $length
+						|| ctype_space( $srcset[ $next_pos ] )
+						|| preg_match( '/^(?:https?:)?\/\//i', substr( $srcset, $next_pos ) )
+					) {
+						$has_comma_terminator = true;
+						break;
+					}
+				}
+				$pos++;
+			}
+
+			$url = trim( substr( $srcset, $url_start, $pos - $url_start ) );
+
+			if ( $has_comma_terminator ) {
+				$pos++; // Consume candidate-terminating comma.
+				if ( '' !== $url ) {
+					$entries[] = array(
+						'url'        => $url,
+						'descriptor' => '',
+					);
+				}
+				continue;
+			}
+
+			// Optional descriptor runs until the next comma or end of string.
+			$desc_start = $pos;
+			while ( $pos < $length && ',' !== $srcset[ $pos ] ) {
+				$pos++;
+			}
+			$descriptor = rtrim( substr( $srcset, $desc_start, $pos - $desc_start ) );
+			if ( $pos < $length && ',' === $srcset[ $pos ] ) {
+				$pos++;
+			}
+
+			if ( '' !== $url ) {
+				$entries[] = array(
+					'url'        => $url,
+					'descriptor' => $descriptor,
+				);
+			}
+		}
+
+		return $entries;
 	}
 
 	/**

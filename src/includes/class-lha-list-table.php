@@ -279,8 +279,8 @@ class LHA_List_Table extends WP_List_Table {
             );
         }
 
-        // Primary replacement action for actual failures.
-        if ( $has_occurrences && in_array( $item['status'], array( 'broken', 'server_error', 'dns_error', 'timeout', 'ssl_error' ), true ) ) {
+        // Primary replacement action for actionable failures.
+        if ( $has_occurrences && in_array( $item['status'], array( 'broken', 'server_error', 'dns_error', 'timeout', 'ssl_error', 'forbidden' ), true ) ) {
             $actions['edit_url'] = sprintf(
                 '<a href="#" class="lha-action-edit-url" data-link-id="%d" style="color:#b32d2e;font-weight:600;">%s</a>',
                 absint( $item['id'] ),
@@ -488,14 +488,22 @@ class LHA_List_Table extends WP_List_Table {
         }
 
         $settings = get_option( 'lha_settings', array() );
-        $checker = new LHA_Link_Checker();
 
         switch ( $action ) {
             case 'recheck':
-                foreach ( $link_ids as $link_id ) {
+                // Keep synchronous bulk rechecks bounded to avoid gateway timeouts.
+                $sync_limit = 10;
+                $scanner    = class_exists( 'LHA_Scanner' ) ? new LHA_Scanner() : null;
+                $checker    = null === $scanner ? new LHA_Link_Checker() : null;
+                foreach ( array_slice( $link_ids, 0, $sync_limit ) as $link_id ) {
                     $link = LHA_DB::get_link( $link_id );
-                    if ( $link ) {
-                        $result = $checker->check( $link['url'], $settings );
+                    if ( ! $link ) {
+                        continue;
+                    }
+                    if ( null !== $scanner ) {
+                        $scanner->recheck_single_link( $link, is_array( $settings ) ? $settings : array() );
+                    } else {
+                        $result = $checker->check( $link['url'], is_array( $settings ) ? $settings : array() );
                         LHA_DB::update_link_result( $link_id, $result );
                     }
                 }

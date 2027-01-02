@@ -206,6 +206,8 @@ require_once dirname( __DIR__ ) . '/src/includes/class-lha-ai-jobs.php';
 require_once dirname( __DIR__ ) . '/src/includes/class-lha-settings.php';
 require_once dirname( __DIR__ ) . '/src/includes/class-lha-seo-checker.php';
 require_once dirname( __DIR__ ) . '/src/includes/class-lha-repair.php';
+require_once dirname( __DIR__ ) . '/src/includes/class-lha-anchor-checker.php';
+require_once dirname( __DIR__ ) . '/src/includes/class-lha-internal-analyzer.php';
 
 class LHA_Test_WPDB {
 
@@ -227,11 +229,14 @@ class LHA_Test_WPDB {
         $index = 0;
 
         return preg_replace_callback(
-            '/%[ds]/',
+            '/%[dsf]/',
             static function( array $match ) use ( $args, &$index ): string {
                 $value = $args[ $index++ ];
                 if ( '%d' === $match[0] ) {
                     return (string) (int) $value;
+                }
+                if ( '%f' === $match[0] ) {
+                    return (string) (float) $value;
                 }
 
                 return "'" . str_replace( "'", "''", (string) $value ) . "'";
@@ -2018,6 +2023,139 @@ lha_test(
         lha_assert_same( true, is_string( $uninstall ) && str_contains( $uninstall, "delete_option( 'lha_scan_token' )" ) );
         lha_assert_same( true, is_string( $uninstall ) && str_contains( $uninstall, "delete_option( 'lha_scan_state_lock' )" ) );
         lha_assert_same( false, is_string( $uninstall ) && str_contains( $uninstall, "if ( ! \$delete_data ) {\n    return;" ) );
+    }
+);
+
+lha_test(
+    'reports database failures from update_link_result accurately',
+    static function(): void {
+        $previous_db = $GLOBALS['wpdb'] ?? null;
+        $failing_db  = new class extends LHA_Test_WPDB {
+            public function query( string $query ): int|false {
+                return false;
+            }
+        };
+        $succeeding_db = new class extends LHA_Test_WPDB {
+            public function query( string $query ): int|false {
+                return 1;
+            }
+        };
+
+        try {
+            $GLOBALS['wpdb'] = $failing_db;
+            lha_assert_same( false, LHA_DB::update_link_result( 42, array( 'status' => 'ok', 'http_code' => 200 ) ) );
+
+            $GLOBALS['wpdb'] = $succeeding_db;
+            lha_assert_same( true, LHA_DB::update_link_result( 42, array( 'status' => 'ok', 'http_code' => 200 ) ) );
+        } finally {
+            if ( null === $previous_db ) {
+                unset( $GLOBALS['wpdb'] );
+            } else {
+                $GLOBALS['wpdb'] = $previous_db;
+            }
+        }
+    }
+);
+
+lha_test(
+    'preserves case-sensitive fragments when requested for anchor deduplication',
+    static function(): void {
+        lha_assert_same(
+            'https://example.com/guide#Section-A',
+            LHA_DB::normalize_url( ' HTTPS://WWW.Example.COM:443/Guide/#Section-A ', true )
+        );
+        lha_assert_same(
+            'https://example.com/guide#Section-B',
+            LHA_DB::normalize_url( 'https://example.com/guide#Section-B', true )
+        );
+        lha_assert_same(
+            'https://example.com/guide',
+            LHA_DB::normalize_url( 'https://example.com/guide#', true )
+        );
+        lha_assert_same(
+            'https://example.com/guide',
+            LHA_DB::normalize_url( 'https://example.com/guide#Section-A', false )
+        );
+    }
+);
+
+lha_test(
+    'parses srcset candidates containing commas in CDN transformation URLs',
+    static function(): void {
+        $srcset = 'https://example.com/cdn-cgi/image/width=800,quality=80/photo.jpg 800w, https://example.com/cdn-cgi/image/width=1200,quality=80/photo.jpg 1200w';
+        $entries = LHA_Link_Extractor::parse_srcset_entries( $srcset );
+
+        lha_assert_same( 2, count( $entries ) );
+        lha_assert_same( 'https://example.com/cdn-cgi/image/width=800,quality=80/photo.jpg', $entries[0]['url'] );
+        lha_assert_same( ' 800w', $entries[0]['descriptor'] );
+        lha_assert_same( 'https://example.com/cdn-cgi/image/width=1200,quality=80/photo.jpg', $entries[1]['url'] );
+        lha_assert_same( ' 1200w', $entries[1]['descriptor'] );
+    }
+);
+
+lha_test(
+    'matches anchors containing quotes via safe XPath literals',
+    static function(): void {
+        $checker = new LHA_Anchor_Checker();
+        $html    = '<div id="plain"></div><div id=\'has"double\'></div><div id="has\'single"></div><a name="both\'and&quot;quotes"></a>';
+
+        lha_assert_same( true, $checker->is_anchor_present( $html, 'plain' ) );
+        lha_assert_same( true, $checker->is_anchor_present( $html, 'has"double' ) );
+        lha_assert_same( true, $checker->is_anchor_present( $html, "has'single" ) );
+        lha_assert_same( true, $checker->is_anchor_present( $html, 'both\'and"quotes' ) );
+        lha_assert_same( false, $checker->is_anchor_present( $html, 'missing' ) );
+    }
+);
+
+lha_test(
+    'distinguishes plain permalinks and keeps query parameters in internal target keys',
+    static function(): void {
+        lha_assert_same( '/?p=12', LHA_Internal_Analyzer::extract_target_key( 'https://example.com/?p=12' ) );
+        lha_assert_same( '/?p=34', LHA_Internal_Analyzer::extract_target_key( 'https://example.com/?p=34' ) );
+        lha_assert_same( '/guide', LHA_Internal_Analyzer::extract_target_key( 'https://example.com/Guide/#section' ) );
+    }
+);
+
+lha_test(
+    'keeps blank proxy ports empty and allows clearing stored AI API keys',
+    static function(): void {
+        $method = new ReflectionMethod( LHA_Settings::class, 'validate_and_sanitize' );
+        $method->setAccessible( true );
+        $saved = $method->invoke(
+            new LHA_Settings(),
+            array(
+                'proxy_port'          => '',
+                'ai_provider'         => 'openai',
+                'ai_key_openai'       => '',
+                'ai_clear_key_openai' => '1',
+                'ai_key_claude'       => '',
+            ),
+            array(
+                'ai_key_openai' => 'encrypted-openai',
+                'ai_key_claude' => 'encrypted-claude',
+            )
+        );
+
+        lha_assert_same( 0, $saved['proxy_port'] );
+        lha_assert_same( '', $saved['ai_key_openai'] );
+        lha_assert_same( 'encrypted-claude', $saved['ai_key_claude'] );
+    }
+);
+
+lha_test(
+    'hardens repair slashing, reset fallback, zero-frontend textdomain, and AI disclosure boundaries',
+    static function(): void {
+        $repair = file_get_contents( dirname( __DIR__ ) . '/src/includes/class-lha-repair.php' );
+        $admin  = file_get_contents( dirname( __DIR__ ) . '/src/includes/class-lha-admin.php' );
+        $main   = file_get_contents( dirname( __DIR__ ) . '/src/linkvitals.php' );
+        $readme = file_get_contents( dirname( __DIR__ ) . '/src/readme.txt' );
+
+        lha_assert_same( 3, substr_count( is_string( $repair ) ? $repair : '', 'wp_slash(' ) );
+        lha_assert_same( true, is_string( $admin ) && str_contains( $admin, 'LHA_DB::clear_table(' ) );
+        lha_assert_same( false, is_string( $admin ) && str_contains( $admin, 'wp_ajax_lha_ai_analyze' ) );
+        lha_assert_same( true, is_string( $main ) && str_contains( $main, 'if ( ! is_admin() && ! wp_doing_cron()' ) );
+        lha_assert_same( true, is_string( $readme ) && str_contains( $readme, 'https://openai.com/policies/privacy-policy' ) );
+        lha_assert_same( true, is_string( $readme ) && str_contains( $readme, 'https://www.anthropic.com/legal/privacy' ) );
     }
 );
 

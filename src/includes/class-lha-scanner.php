@@ -479,8 +479,8 @@ class LHA_Scanner {
                 continue;
             }
 
-            // Check if external links should be checked.
-            if ( $link['link_type'] === 'external' && empty( $settings['check_external'] ) ) {
+            // Check if external links (including external images/media/downloads) should be checked.
+            if ( empty( $settings['check_external'] ) && ( $link['link_type'] === 'external' || ! LHA_Link_Checker::is_internal_url( (string) $link['url'] ) ) ) {
                 LHA_DB::update_link_result( (int) $link['id'], array(
                     'status'     => 'skipped',
                     'error_type' => 'external_disabled',
@@ -506,9 +506,29 @@ class LHA_Scanner {
                 continue;
             }
 
+            // Check domain ignore list before executing anchor or HTTP checks.
+            if ( $this->is_domain_ignored( $link['url'], $settings ) ) {
+                LHA_DB::update_link_result( (int) $link['id'], array(
+                    'status'     => 'ignored',
+                    'error_type' => 'domain_ignored',
+                ) );
+                LHA_DB::ignore_link( (int) $link['id'], 'domain_ignored' );
+                continue;
+            }
+
+            // Check URL pattern ignore list before executing anchor or HTTP checks.
+            if ( $this->is_pattern_ignored( $link['url'], $settings ) ) {
+                LHA_DB::update_link_result( (int) $link['id'], array(
+                    'status'     => 'ignored',
+                    'error_type' => 'pattern_ignored',
+                ) );
+                LHA_DB::ignore_link( (int) $link['id'], 'pattern_ignored' );
+                continue;
+            }
+
             // Anchor links — use anchor checker if enabled (Req 15.1, 15.5).
             if ( $link['link_type'] === 'anchor' && $anchor_checker ) {
-                $anchor_result = $anchor_checker->check_anchor( $link['url'] );
+                $anchor_result = $anchor_checker->check_anchor( $link['url'], $settings );
                 LHA_DB::update_link_result( (int) $link['id'], array(
                     'status'     => $anchor_result['status'],
                     'error_type' => $anchor_result['error_type'],
@@ -525,53 +545,79 @@ class LHA_Scanner {
                 continue;
             }
 
-            // Check domain ignore list.
-            if ( $this->is_domain_ignored( $link['url'], $settings ) ) {
-                LHA_DB::update_link_result( (int) $link['id'], array(
-                    'status'     => 'ignored',
-                    'error_type' => 'domain_ignored',
-                ) );
-                LHA_DB::ignore_link( (int) $link['id'], 'domain_ignored' );
-                continue;
+            $this->evaluate_and_store_link( $link, $settings, $anchor_checker );
+        }
+    }
+
+    /**
+     * Re-evaluate one link using the same HTTP, redirect, and anchor semantics
+     * as the background scan pipeline, and persist the updated result.
+     *
+     * @param array      $link     Link row from lha_links.
+     * @param array|null $settings Optional plugin settings.
+     * @return array Check result stored for the link.
+     */
+    public function recheck_single_link( array $link, ?array $settings = null ): array {
+        if ( null === $settings ) {
+            $settings = get_option( 'lha_settings', array() );
+        }
+
+        $anchor_checker = ! empty( $settings['check_anchors'] ) ? new LHA_Anchor_Checker() : null;
+
+        if ( 'anchor' === (string) ( $link['link_type'] ?? '' ) ) {
+            if ( $anchor_checker ) {
+                $anchor_result = $anchor_checker->check_anchor( (string) $link['url'], $settings );
+                $stored        = array(
+                    'status'     => $anchor_result['status'],
+                    'error_type' => $anchor_result['error_type'],
+                    'http_code'  => $anchor_result['http_code'] ?? 0,
+                );
+            } else {
+                $stored = array(
+                    'status'     => 'skipped',
+                    'error_type' => 'anchors_disabled',
+                    'http_code'  => 0,
+                );
             }
+            LHA_DB::update_link_result( (int) $link['id'], $stored );
+            return $stored;
+        }
 
-            // Check URL pattern ignore list.
-            if ( $this->is_pattern_ignored( $link['url'], $settings ) ) {
-                LHA_DB::update_link_result( (int) $link['id'], array(
-                    'status'     => 'ignored',
-                    'error_type' => 'pattern_ignored',
-                ) );
-                LHA_DB::ignore_link( (int) $link['id'], 'pattern_ignored' );
-                continue;
-            }
+        return $this->evaluate_and_store_link( $link, $settings, $anchor_checker );
+    }
 
-            // Perform HTTP check.
-            $result = $this->checker->check( $link['url'], $settings );
+    /**
+     * Execute HTTP + internal-redirect + optional fragment verification for one link.
+     */
+    private function evaluate_and_store_link( array $link, array $settings, ?LHA_Anchor_Checker $anchor_checker ): array {
+        $result = $this->checker->check( (string) $link['url'], $settings );
 
-            // Detect internal redirect chains (Req 16.4).
-            // When an internal link redirects to another internal URL, flag it
-            // for one-click replacement with the final destination.
-            if ( LHA_Link_Checker::is_internal_redirect_chain( $link['url'], $result ) ) {
-                $result['error_type'] = 'internal_redirect';
-            }
+        // Detect internal redirect chains (Req 16.4).
+        if ( LHA_Link_Checker::is_internal_redirect_chain( (string) $link['url'], $result ) ) {
+            $result['error_type'] = 'internal_redirect';
+        }
 
-            LHA_DB::update_link_result( (int) $link['id'], $result );
+        LHA_DB::update_link_result( (int) $link['id'], $result );
 
-            // After HTTP check, verify fragment if present and anchor checking is enabled (Req 15.1).
-            if ( $anchor_checker && ( $result['status'] ?? '' ) === 'ok' ) {
-                $parsed_url = wp_parse_url( $link['url'] );
-                if ( ! empty( $parsed_url['fragment'] ) ) {
-                    $anchor_result = $anchor_checker->check_anchor( $link['url'] );
-                    if ( $anchor_result['status'] === 'broken' ) {
-                        LHA_DB::update_link_result( (int) $link['id'], array(
-                            'status'     => 'broken',
-                            'error_type' => 'broken_anchor',
-                            'http_code'  => $anchor_result['http_code'] ?? 0,
-                        ) );
-                    }
+        // After HTTP check, verify fragment if present and anchor checking is enabled (Req 15.1).
+        if ( $anchor_checker && ( $result['status'] ?? '' ) === 'ok' ) {
+            $parsed_url = wp_parse_url( (string) $link['url'] );
+            if ( ! empty( $parsed_url['fragment'] ) ) {
+                $anchor_result = $anchor_checker->check_anchor( (string) $link['url'], $settings );
+                if ( $anchor_result['status'] === 'broken' ) {
+                    $result['status']     = 'broken';
+                    $result['error_type'] = 'broken_anchor';
+                    $result['http_code']  = $anchor_result['http_code'] ?? 0;
+                    LHA_DB::update_link_result( (int) $link['id'], array(
+                        'status'     => 'broken',
+                        'error_type' => 'broken_anchor',
+                        'http_code'  => $anchor_result['http_code'] ?? 0,
+                    ) );
                 }
             }
         }
+
+        return $result;
     }
 
     /**
@@ -710,6 +756,26 @@ class LHA_Scanner {
         $acquired_at = is_array( $current ) ? (int) ( $current['acquired_at'] ?? 0 ) : 0;
         if ( $acquired_at > time() - ( self::SCAN_STATE_LOCK_MINUTES * MINUTE_IN_SECONDS ) ) {
             return false;
+        }
+
+        // Atomically replace only the stale lock value observed so a concurrent
+        // request cannot delete a replacement lock won by another worker.
+        global $wpdb;
+        if ( isset( $wpdb->options ) && function_exists( 'maybe_serialize' ) ) {
+            $updated = $wpdb->query(
+                $wpdb->prepare(
+                    "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+                    maybe_serialize( $value ),
+                    self::SCAN_STATE_LOCK_OPTION,
+                    maybe_serialize( $current )
+                )
+            );
+            if ( function_exists( 'wp_cache_delete' ) ) {
+                wp_cache_delete( self::SCAN_STATE_LOCK_OPTION, 'options' );
+                wp_cache_delete( 'alloptions', 'options' );
+            }
+
+            return 1 === $updated ? $token : false;
         }
 
         delete_option( self::SCAN_STATE_LOCK_OPTION );

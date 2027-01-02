@@ -960,13 +960,15 @@ update_option( 'lha_scan_status', 'completed' );
 
 $old_repair_url = 'https://repair.example.test/old';
 $new_repair_url = 'https://repair.example.test/new';
-$repair_content = '<p><a href="' . $old_repair_url . '">Repair target</a></p>';
+$repair_content = '<!-- wp:paragraph {"note":"Line\\nwith \\"quotes\\" and \\u003cspan\\u003e"} --><p>Path C:\\docs\\guide <a href="' . $old_repair_url . '">Repair target</a></p><!-- /wp:paragraph -->';
 $repair_post_id = wp_insert_post(
-    array(
-        'post_type'    => 'post',
-        'post_status'  => 'publish',
-        'post_title'   => 'LinkVitals Repair Fixture',
-        'post_content' => $repair_content,
+    wp_slash(
+        array(
+            'post_type'    => 'post',
+            'post_status'  => 'publish',
+            'post_title'   => 'LinkVitals Repair Fixture',
+            'post_content' => $repair_content,
+        )
     ),
     true
 );
@@ -1015,7 +1017,7 @@ $repair_record = LHA_DB::get_repair( $repair_id );
 lha_integration_assert( is_array( $repair_record ), 'The repair snapshot was not recorded.' );
 
 $changed_content = (string) $repair_record['new_content'] . '<p>Concurrent edit</p>';
-$changed_update = wp_update_post( array( 'ID' => $repair_post_id, 'post_content' => $changed_content ), true );
+$changed_update = wp_update_post( wp_slash( array( 'ID' => $repair_post_id, 'post_content' => $changed_content ) ), true );
 lha_integration_assert( ! is_wp_error( $changed_update ), 'Could not create the concurrent-edit fixture.' );
 $guarded_rollback = $repair->rollback( $repair_id );
 lha_integration_assert( false === $guarded_rollback['success'], 'Rollback ignored a newer content edit.' );
@@ -1025,9 +1027,11 @@ lha_integration_assert(
 );
 
 $snapshot_update = wp_update_post(
-    array(
-        'ID'           => $repair_post_id,
-        'post_content' => (string) $repair_record['new_content'],
+    wp_slash(
+        array(
+            'ID'           => $repair_post_id,
+            'post_content' => (string) $repair_record['new_content'],
+        )
     ),
     true
 );
