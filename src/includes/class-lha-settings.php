@@ -70,14 +70,12 @@ class LHA_Settings {
     }
 
     /**
-     * Handle settings form submission if POST data is present.
+     * Handle settings form submission and redirect (PRG) when called before output.
      *
-     * Should be called early in the settings page render flow
-     * (before any HTML output) so admin notices can be displayed.
-     *
+     * @param bool $redirect Whether to persist notices and redirect after saving.
      * @return bool True if settings were saved, false otherwise.
      */
-    public function save_settings(): bool {
+    public function save_settings( bool $redirect = false ): bool {
         if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
             return false;
         }
@@ -131,7 +129,29 @@ class LHA_Settings {
             );
         }
 
+        if ( $redirect && function_exists( 'wp_safe_redirect' ) ) {
+            if ( function_exists( 'get_settings_errors' ) ) {
+                set_transient( $this->notice_transient_key(), get_settings_errors( 'lha_settings' ), MINUTE_IN_SECONDS );
+            }
+            $redirect_url = add_query_arg(
+                array(
+                    'page'             => 'lha-dashboard',
+                    'tab'              => 'settings',
+                    'settings-updated' => 'true',
+                ),
+                admin_url( 'admin.php' )
+            );
+            wp_safe_redirect( $redirect_url );
+            exit;
+        }
+
         return true;
+    }
+
+    /** Per-user transient key for persisting settings notices across PRG redirects. */
+    private function notice_transient_key(): string {
+        $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        return 'lha_settings_notices_' . $user_id;
     }
 
     /**
@@ -167,12 +187,14 @@ class LHA_Settings {
         $sanitized['check_images']   = ! empty( $input['check_images'] ) ? 1 : 0;
         $sanitized['check_media']    = ! empty( $input['check_media'] ) ? 1 : 0;
         $sanitized['check_anchors']  = ! empty( $input['check_anchors'] ) ? 1 : 0;
-        $sanitized['check_nofollow'] = ! empty( $input['check_nofollow'] ) ? 1 : 0;
 
         // --- HTTP Proxy section ---
         $sanitized['proxy_enabled'] = ! empty( $input['proxy_enabled'] ) ? 1 : 0;
         $sanitized['proxy_host']    = isset( $input['proxy_host'] ) ? sanitize_text_field( $input['proxy_host'] ) : '';
-        $sanitized['proxy_port']    = isset( $input['proxy_port'] ) ? min( 65535, max( 1, absint( $input['proxy_port'] ) ) ) : 0;
+        $raw_proxy_port             = isset( $input['proxy_port'] ) ? trim( (string) $input['proxy_port'] ) : '';
+        $sanitized['proxy_port']    = ( '' !== $raw_proxy_port && absint( $raw_proxy_port ) > 0 )
+            ? min( 65535, max( 1, absint( $raw_proxy_port ) ) )
+            : 0;
         $sanitized['proxy_type']    = in_array( $input['proxy_type'] ?? '', array( 'http', 'socks5' ), true ) ? sanitize_key( $input['proxy_type'] ) : 'http';
 
         // --- Ignore Lists section ---
@@ -202,8 +224,15 @@ class LHA_Settings {
 
         foreach ( array( 'openai', 'claude' ) as $provider ) {
             $field       = 'ai_key_' . $provider;
+            $clear_field = 'ai_clear_key_' . $provider;
             $submitted   = isset( $input[ $field ] ) ? sanitize_text_field( (string) $input[ $field ] ) : '';
             $stored_key  = (string) ( $old_settings[ $field ] ?? '' );
+
+            if ( '' === $submitted && ! empty( $input[ $clear_field ] ) ) {
+                $sanitized[ $field ] = '';
+                continue;
+            }
+
             $encrypted   = '' !== $submitted ? LHA_AI::encrypt( $submitted ) : '';
             if ( '' !== $submitted && '' === $encrypted ) {
                 $this->api_key_save_failed = true;
@@ -241,8 +270,24 @@ class LHA_Settings {
      * Uses WordPress native form styling (form-table class).
      */
     public function render_page(): void {
-        // Process save before rendering so notices appear.
-        $this->save_settings();
+        // Fallback for direct renders outside load_page(); normal submissions redirect via PRG.
+        $this->save_settings( false );
+
+        // Restore any notices stored right before the PRG redirect.
+        $persisted_notices = get_transient( $this->notice_transient_key() );
+        if ( is_array( $persisted_notices ) ) {
+            delete_transient( $this->notice_transient_key() );
+            foreach ( $persisted_notices as $notice ) {
+                if ( is_array( $notice ) && ! empty( $notice['message'] ) ) {
+                    add_settings_error(
+                        (string) ( $notice['setting'] ?? 'lha_settings' ),
+                        (string) ( $notice['code'] ?? 'lha_settings_notice' ),
+                        (string) $notice['message'],
+                        (string) ( $notice['type'] ?? 'error' )
+                    );
+                }
+            }
+        }
 
         $settings         = get_option( $this->option_name, array() );
         $current_language = $this->normalize_language( $settings['language'] ?? 'auto' );
@@ -330,10 +375,6 @@ class LHA_Settings {
                                 <label>
                                     <input type="checkbox" name="lha_settings[check_anchors]" value="1" <?php checked( $settings['check_anchors'] ?? 0, 1 ); ?> />
                                     <?php esc_html_e( 'Check anchor links (#fragments)', 'linkvitals' ); ?>
-                                </label><br>
-                                <label>
-                                    <input type="checkbox" name="lha_settings[check_nofollow]" value="1" <?php checked( $settings['check_nofollow'] ?? 0, 1 ); ?> />
-                                    <?php esc_html_e( 'Check nofollow/sponsored attributes', 'linkvitals' ); ?>
                                 </label>
                             </fieldset>
                         </td>
@@ -366,7 +407,7 @@ class LHA_Settings {
                             <label for="lha-proxy-port"><?php esc_html_e( 'Proxy Port', 'linkvitals' ); ?></label>
                         </th>
                         <td>
-                            <input type="number" name="lha_settings[proxy_port]" id="lha-proxy-port" value="<?php echo esc_attr( $settings['proxy_port'] ?? '' ); ?>" min="1" max="65535" class="small-text" placeholder="7890" />
+                            <input type="number" name="lha_settings[proxy_port]" id="lha-proxy-port" value="<?php echo esc_attr( ! empty( $settings['proxy_port'] ) ? (int) $settings['proxy_port'] : '' ); ?>" min="1" max="65535" class="small-text" placeholder="7890" />
                         </td>
                     </tr>
                     <tr>
@@ -464,6 +505,12 @@ class LHA_Settings {
                             <p class="description">
                                 <?php echo LHA_AI::has_stored_key( 'openai' ) ? esc_html__( 'A key is stored. Leave this field blank to keep it.', 'linkvitals' ) : esc_html__( 'Enter a key, test it, then save settings.', 'linkvitals' ); ?>
                             </p>
+                            <?php if ( LHA_AI::has_stored_key( 'openai' ) ) : ?>
+                                <label style="display:inline-block;margin-top:6px;">
+                                    <input type="checkbox" name="lha_settings[ai_clear_key_openai]" value="1" />
+                                    <?php esc_html_e( 'Remove stored OpenAI API key', 'linkvitals' ); ?>
+                                </label>
+                            <?php endif; ?>
                         </td>
                     </tr>
                     <tr>
@@ -485,6 +532,12 @@ class LHA_Settings {
                             <p class="description">
                                 <?php echo LHA_AI::has_stored_key( 'claude' ) ? esc_html__( 'A key is stored. Leave this field blank to keep it.', 'linkvitals' ) : esc_html__( 'Enter a key, test it, then save settings.', 'linkvitals' ); ?>
                             </p>
+                            <?php if ( LHA_AI::has_stored_key( 'claude' ) ) : ?>
+                                <label style="display:inline-block;margin-top:6px;">
+                                    <input type="checkbox" name="lha_settings[ai_clear_key_claude]" value="1" />
+                                    <?php esc_html_e( 'Remove stored Claude API key', 'linkvitals' ); ?>
+                                </label>
+                            <?php endif; ?>
                         </td>
                     </tr>
                 </table>

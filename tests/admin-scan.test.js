@@ -23,13 +23,15 @@ function createPage(status = 'running') {
             '#lha-dashboard', '#lha-scan-progress', '#lha-btn-full-scan',
             '#lha-btn-incremental-scan', '#lha-btn-recheck-broken',
             '#lha-btn-pause', '#lha-btn-resume', '.lha-progress-fill',
-            '#lha-progress-percentage', '#lha-progress-done', '#lha-progress-total'
+            '#lha-progress-percentage', '#lha-progress-done', '#lha-progress-total',
+            '#lha-scan-notice'
         ]) {
-            nodes.set(selector, { visible: true, handlers: {}, props: {} });
+            nodes.set(selector, { visible: true, handlers: {}, props: {}, textContent: '' });
         }
         nodes.get('#lha-scan-progress').visible = status === 'running';
         nodes.get('#lha-btn-pause').visible = status === 'running';
         nodes.get('#lha-btn-resume').visible = status === 'paused';
+        nodes.get('#lha-scan-notice').visible = false;
     }
 
     function $(selector) {
@@ -56,7 +58,12 @@ function createPage(status = 'running') {
                 return this;
             },
             css() { return this; },
-            text() { return this; }
+            text(value) {
+                if (typeof value === 'string') {
+                    selected.forEach(node => { node.textContent = value; });
+                }
+                return this;
+            }
         };
     }
 
@@ -93,6 +100,7 @@ function createPage(status = 'running') {
             return requests.filter(request => !request.settled && request.options.data.action === action);
         },
         visible(selector) { return nodes.get(selector).visible; },
+        text(selector) { return nodes.get(selector).textContent; },
         click(selector) {
             const node = nodes.get(selector);
             assert.equal(typeof node?.handlers.click, 'function', `${selector} 未绑定点击事件`);
@@ -301,3 +309,19 @@ test('较早的恢复响应不能覆盖后续暂停命令', () => {
     assert.equal(page.count(batch), 1);
     assert.equal(page.count(progress), 0);
 });
+
+for (const status of ['no_new_content', 'no_broken_links', 'already_running']) {
+    test(`启动扫描返回 ${status} 时不进入扫描状态且提示用户`, () => {
+        const page = createPage('idle');
+        page.click('#lha-btn-incremental-scan');
+        page.respond('lha_start_scan', status);
+        page.advance(10000);
+        assert.equal(page.visible('#lha-scan-progress'), false);
+        assert.equal(page.visible('#lha-btn-pause'), false);
+        assert.equal(page.visible('#lha-scan-notice'), true);
+        assert.ok(page.text('#lha-scan-notice').length > 0);
+        assert.equal(page.count(batch), 0);
+        assert.equal(page.count(progress), 0);
+        assert.equal(page.reloads, 0);
+    });
+}

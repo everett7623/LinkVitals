@@ -21,26 +21,46 @@ class LHA_Repair {
         global $wpdb;
 
         $table_links = LHA_DB::table( 'links' );
-        $normalized = LHA_DB::normalize_url( $url );
-        if ( empty( $normalized ) ) {
+        $candidates  = array();
+        if ( str_contains( $url, '#' ) ) {
+            $with_fragment = LHA_DB::normalize_url( $url, true );
+            if ( '' !== $with_fragment ) {
+                $candidates[] = $with_fragment;
+            }
+        }
+
+        $without_fragment = LHA_DB::normalize_url( $url, false );
+        if ( '' !== $without_fragment && ! in_array( $without_fragment, $candidates, true ) ) {
+            $candidates[] = $without_fragment;
+        }
+
+        if ( empty( $candidates ) ) {
             return null;
         }
 
-        $url_hash = hash( 'sha256', $normalized );
+        foreach ( $candidates as $normalized ) {
+            $url_hash = hash( 'sha256', $normalized );
 
-        $link = $wpdb->get_row(
-            $wpdb->prepare( "SELECT id, url, normalized_url FROM {$table_links} WHERE url_hash = %s", $url_hash ),
-            ARRAY_A
-        );
+            $link = $wpdb->get_row(
+                $wpdb->prepare( "SELECT id, url, normalized_url FROM {$table_links} WHERE url_hash = %s", $url_hash ),
+                ARRAY_A
+            );
 
-        if ( $link ) {
-            return $link;
+            if ( $link ) {
+                return $link;
+            }
+
+            $link = $wpdb->get_row(
+                $wpdb->prepare( "SELECT id, url, normalized_url FROM {$table_links} WHERE normalized_url = %s LIMIT 1", $normalized ),
+                ARRAY_A
+            );
+
+            if ( $link ) {
+                return $link;
+            }
         }
 
-        return $wpdb->get_row(
-            $wpdb->prepare( "SELECT id, url, normalized_url FROM {$table_links} WHERE normalized_url = %s LIMIT 1", $normalized ),
-            ARRAY_A
-        );
+        return null;
     }
 
     /**
@@ -50,13 +70,23 @@ class LHA_Repair {
         $a_decoded = html_entity_decode( trim( $a ), ENT_QUOTES, 'UTF-8' );
         $b_decoded = html_entity_decode( trim( $b ), ENT_QUOTES, 'UTF-8' );
 
-        if ( LHA_DB::normalize_url( $a_decoded ) === LHA_DB::normalize_url( $b_decoded ) ) {
+        $a_has_fragment = str_contains( $a_decoded, '#' );
+        $b_has_fragment = str_contains( $b_decoded, '#' );
+        if ( $a_has_fragment !== $b_has_fragment ) {
+            return false;
+        }
+
+        if ( LHA_DB::normalize_url( $a_decoded, $a_has_fragment ) === LHA_DB::normalize_url( $b_decoded, $b_has_fragment ) ) {
             return true;
         }
 
         $a_parts = wp_parse_url( $a_decoded );
         $b_parts = wp_parse_url( $b_decoded );
         if ( ! is_array( $a_parts ) || ! is_array( $b_parts ) ) {
+            return false;
+        }
+
+        if ( $a_has_fragment && ( (string) ( $a_parts['fragment'] ?? '' ) !== (string) ( $b_parts['fragment'] ?? '' ) ) ) {
             return false;
         }
 
@@ -180,47 +210,41 @@ class LHA_Repair {
             $new_content
         );
 
-        // Replace individual URL candidates inside srcset attributes.
+        // Replace individual URL candidates inside srcset attributes without
+        // splitting CDN URLs that embed commas in path parameters.
         $new_content = preg_replace_callback(
             '/\bsrcset\s*=\s*(["\'])(.*?)\1/i',
             function( array $matches ) use ( $old_url, $new_url, &$count ) {
-                $quote = $matches[1];
-                $value = $matches[2];
-                $entries = explode( ',', $value );
+                $quote   = $matches[1];
+                $value   = $matches[2];
+                $entries = LHA_Link_Extractor::parse_srcset_entries( $value );
+                $rebuilt = array();
                 $changed = false;
 
-                foreach ( $entries as $index => $entry ) {
-                    $entry = trim( $entry );
-                    if ( '' === $entry ) {
+                foreach ( $entries as $entry ) {
+                    $candidate_url = $entry['url'];
+                    $descriptor    = $entry['descriptor'];
+
+                    if ( $this->urls_match( $candidate_url, $old_url ) ) {
+                        $replacement = $new_url;
+                        if ( str_contains( $candidate_url, '&amp;' ) ) {
+                            $replacement = str_replace( '&', '&amp;', $replacement );
+                        }
+
+                        $rebuilt[] = $replacement . $descriptor;
+                        $count++;
+                        $changed = true;
                         continue;
                     }
 
-                    if ( ! preg_match( '/^([^\s,]+)(\s+.+)?$/', $entry, $entry_parts ) ) {
-                        continue;
-                    }
-
-                    $candidate_url = $entry_parts[1];
-                    $descriptor = $entry_parts[2] ?? '';
-
-                    if ( ! $this->urls_match( $candidate_url, $old_url ) ) {
-                        continue;
-                    }
-
-                    $replacement = $new_url;
-                    if ( str_contains( $candidate_url, '&amp;' ) ) {
-                        $replacement = str_replace( '&', '&amp;', $replacement );
-                    }
-
-                    $entries[ $index ] = $replacement . $descriptor;
-                    $count++;
-                    $changed = true;
+                    $rebuilt[] = $candidate_url . $descriptor;
                 }
 
                 if ( ! $changed ) {
                     return $matches[0];
                 }
 
-                return 'srcset=' . $quote . implode( ', ', $entries ) . $quote;
+                return 'srcset=' . $quote . implode( ', ', $rebuilt ) . $quote;
             },
             $new_content
         );
@@ -390,9 +414,11 @@ class LHA_Repair {
                     continue;
                 }
 
+                // wp_update_post() expects slashed data and strips one layer of
+                // backslashes internally; preserve Gutenberg JSON escapes and code.
                 $result = wp_update_post( array(
                     'ID'           => $post->ID,
-                    'post_content' => $new_content,
+                    'post_content' => wp_slash( $new_content ),
                 ), true );
 
                 if ( is_wp_error( $result ) ) {
@@ -540,9 +566,11 @@ class LHA_Repair {
                     continue;
                 }
 
+                // wp_update_post() expects slashed data and strips one layer of
+                // backslashes internally; preserve Gutenberg JSON escapes and code.
                 $result = wp_update_post( array(
                     'ID'           => $post->ID,
-                    'post_content' => $new_content,
+                    'post_content' => wp_slash( $new_content ),
                 ), true );
 
                 if ( is_wp_error( $result ) ) {
@@ -657,7 +685,7 @@ class LHA_Repair {
 
         $result = wp_update_post( array(
             'ID'           => $post->ID,
-            'post_content' => (string) $repair['old_content'],
+            'post_content' => wp_slash( (string) $repair['old_content'] ),
         ), true );
 
         if ( is_wp_error( $result ) ) {

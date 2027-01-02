@@ -219,24 +219,31 @@ class LHA_DB {
      * Normalize URL for deduplication.
      *
      * Algorithm:
-     * 1. Trim whitespace and convert to lowercase
-     * 2. Remove fragment (#... to end)
+     * 1. Trim whitespace and convert base URL to lowercase
+     * 2. Remove fragment (#... to end) unless $preserve_fragment is true
      * 3. Remove trailing slash (except for root path '/')
      * 4. Remove scheme-default ports (HTTP :80, HTTPS :443)
      * 5. Remove 'www.' prefix from host
      *
-     * @param string $url The URL to normalize.
+     * @param string $url               The URL to normalize.
+     * @param bool   $preserve_fragment Whether to keep a non-empty #fragment (case-sensitive).
      * @return string Normalized URL.
      */
-    public static function normalize_url( string $url ): string {
-        // 1. Trim whitespace and convert to lowercase.
-        $url = strtolower( trim( $url ) );
+    public static function normalize_url( string $url, bool $preserve_fragment = false ): string {
+        $trimmed  = trim( $url );
+        $fragment = '';
 
-        // 2. Remove fragment (#... to end).
-        $fragment_pos = strpos( $url, '#' );
+        // 1. Extract fragment before lowercasing so HTML anchor IDs keep case.
+        $fragment_pos = strpos( $trimmed, '#' );
         if ( false !== $fragment_pos ) {
-            $url = substr( $url, 0, $fragment_pos );
+            if ( $preserve_fragment ) {
+                $fragment = substr( $trimmed, $fragment_pos + 1 );
+            }
+            $trimmed = substr( $trimmed, 0, $fragment_pos );
         }
+
+        // 2. Convert base URL to lowercase.
+        $url = strtolower( $trimmed );
 
         // 3. Remove trailing slash (except for root path '/').
         if ( preg_match( '#^https?://[^/]+/$#', $url ) ) {
@@ -251,6 +258,10 @@ class LHA_DB {
 
         // 5. Remove 'www.' prefix from host.
         $url = preg_replace( '#^(https?://)www\.#', '$1', $url );
+
+        if ( $preserve_fragment && '' !== $fragment ) {
+            return $url . '#' . $fragment;
+        }
 
         return $url;
     }
@@ -267,11 +278,13 @@ class LHA_DB {
     public static function upsert_link( array $data ): int|false {
         global $wpdb;
 
-        $table      = self::table( 'links' );
-        $url        = $data['url'] ?? '';
-        $normalized = self::normalize_url( $url );
-        $url_hash   = hash( 'sha256', $normalized );
-        $now        = current_time( 'mysql' );
+        $table             = self::table( 'links' );
+        $url               = (string) ( $data['url'] ?? '' );
+        $link_type         = (string) ( $data['link_type'] ?? 'external' );
+        $preserve_fragment = ( 'anchor' === $link_type ) || str_contains( $url, '#' );
+        $normalized        = self::normalize_url( $url, $preserve_fragment );
+        $url_hash          = hash( 'sha256', $normalized );
+        $now               = current_time( 'mysql' );
 
         // Check if link already exists by url_hash.
         $existing_id = $wpdb->get_var(
@@ -400,7 +413,7 @@ class LHA_DB {
         $table = self::table( 'links' );
         $now   = current_time( 'mysql' );
 
-        $wpdb->query(
+        $updated = $wpdb->query(
             $wpdb->prepare(
                 "UPDATE {$table} SET
                     http_code = %d,
@@ -425,7 +438,7 @@ class LHA_DB {
             )
         );
 
-        return false !== $result;
+        return false !== $updated;
     }
 
     /**
@@ -1213,5 +1226,25 @@ class LHA_DB {
         );
 
         return (int) $result;
+    }
+
+    /**
+     * Clear one plugin table, falling back to DELETE when TRUNCATE is denied.
+     */
+    public static function clear_table( string $name ): bool {
+        global $wpdb;
+
+        $allowed = array( 'links', 'occurrences', 'queue', 'logs', 'repairs' );
+        if ( ! in_array( $name, $allowed, true ) ) {
+            return false;
+        }
+
+        $table  = self::table( $name );
+        $result = $wpdb->query( "TRUNCATE TABLE {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        if ( false === $result ) {
+            $result = $wpdb->query( "DELETE FROM {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        }
+
+        return false !== $result;
     }
 }

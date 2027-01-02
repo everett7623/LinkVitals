@@ -122,7 +122,6 @@ class LHA_Activator {
             'check_images'           => 1,
             'check_media'            => 1,
             'check_anchors'          => 0,
-            'check_nofollow'         => 0,
             'ignore_domains'         => '',
             'ignore_patterns'        => '',
             'email_notifications'    => 0,

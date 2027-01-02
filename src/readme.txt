@@ -2,9 +2,9 @@
 Contributors: everettlabs
 Tags: broken links, link checker, seo, 404, redirect
 Requires at least: 6.4
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 0.3.42
+Stable tag: 0.3.43
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -58,6 +58,9 @@ Anthropic API key in Settings and explicitly triggers an AI suggestion
 does LinkVitals send the bounded page titles and excerpts described in
 the FAQ to that provider, for the duration of that single request.
 
+* OpenAI API (`https://api.openai.com/v1/responses`) — [Terms of Use](https://openai.com/policies/terms-of-use), [Privacy Policy](https://openai.com/policies/privacy-policy)
+* Anthropic API (`https://api.anthropic.com/v1/messages`) — [Terms of Service](https://www.anthropic.com/legal/commercial-terms), [Privacy Policy](https://www.anthropic.com/legal/privacy)
+
 == Installation ==
 
 1. Upload the `linkvitals` folder to `/wp-content/plugins/`
@@ -106,6 +109,14 @@ then install `linkvitals.zip` and activate LinkVitals. Do not activate both
 folders at the same time. Existing `lha_*` data and settings remain compatible.
 
 == Changelog ==
+
+= 0.3.43 =
+* Preserves backslashes in Gutenberg JSON and code blocks during URL replacement, unlink, and rollback by slashing content before `wp_update_post()`
+* Fixes `LHA_DB::update_link_result()` to return the actual database query result and hardens `Reset All Data` with `DELETE` fallback and AI job cleanup
+* Keeps `#fragment` anchor links distinct from base page URLs during deduplication, respects ignore lists before anchor checks, and supports commas inside CDN `srcset` URLs
+* Uses atomic CAS recovery for scan-state and notification locks, hardens remote checks with `wp_safe_remote_*()` and bounded anchor downloads, and avoids retrying terminal HEAD failures as GET
+* Adds pagination to Internal Links and SEO Check tabs, fixes plain permalink (`/?p=123`) internal-link matching, unifies single/bulk rechecks, and adds PRG saving, blank proxy port handling, and stored AI key removal in Settings
+* Handles non-started scan responses gracefully on the dashboard, requires confirmation for row unlinks, skips loading `.mo` translations on public front-end requests, updates `Tested up to` to WordPress 7.2, and adds OpenAI/Anthropic policy links while removing unused AJAX endpoints
 
 = 0.3.42 =
 * Upgrades GitHub Actions CI workflows (`checkout`, `setup-python`, and `setup-node`) to v7 on the Node 24 runner runtime
@@ -405,6 +416,9 @@ folders at the same time. Existing `lha_*` data and settings remain compatible.
 * Settings page
 
 == Upgrade Notice ==
+
+= 0.3.43 =
+Fixes backslash preservation during content repairs and rollbacks, hardens database reset, anchor/srcset/HTTP checks, adds Internal Links and SEO pagination, and updates WordPress 7.2 compatibility and AI service disclosures.
 
 = 0.3.42 =
 Maintenance release updating CI workflow actions to v7; no plugin runtime changes.

@@ -34,8 +34,6 @@ class LHA_Admin {
         add_action( 'wp_ajax_lha_repair_image_variant', array( $this, 'ajax_repair_image_variant' ) );
         add_action( 'wp_ajax_lha_unlink', array( $this, 'ajax_unlink' ) );
         add_action( 'wp_ajax_lha_rollback_repair', array( $this, 'ajax_rollback_repair' ) );
-        add_action( 'wp_ajax_lha_get_replace_preview', array( $this, 'ajax_get_replace_preview' ) );
-        add_action( 'wp_ajax_lha_ai_analyze', array( $this, 'ajax_ai_analyze' ) );
         add_action( 'wp_ajax_lha_ai_test', array( $this, 'ajax_ai_test' ) );
         add_action( 'wp_ajax_lha_ai_orphan_trigger', array( $this, 'ajax_ai_orphan_trigger' ) );
         add_action( 'wp_ajax_lha_ai_orphan_status', array( $this, 'ajax_ai_orphan_status' ) );
@@ -59,14 +57,16 @@ class LHA_Admin {
             return;
         }
 
-        // Only check once per day using transient
-        $notice_check = get_transient( 'lha_notice_check' );
-        if ( $notice_check !== false ) {
-            return;
+        // Cache issue total briefly to avoid per-page aggregate queries on
+        // unrelated admin screens without hiding new issues for 24 hours.
+        $cached_total = get_transient( 'lha_notice_check' );
+        if ( false === $cached_total || ! is_numeric( $cached_total ) ) {
+            $stats        = LHA_DB::get_stats();
+            $broken_total = LHA_DB::get_issue_total_from_stats( $stats );
+            set_transient( 'lha_notice_check', (string) $broken_total, HOUR_IN_SECONDS );
+        } else {
+            $broken_total = (int) $cached_total;
         }
-
-        $stats = LHA_DB::get_stats();
-        $broken_total = LHA_DB::get_issue_total_from_stats( $stats );
 
         if ( $broken_total > 0 ) {
             $url = admin_url( 'admin.php?page=lha-dashboard&tab=report&link_status=issues' );
@@ -81,9 +81,6 @@ class LHA_Admin {
                 esc_html__( 'View Report', 'linkvitals' )
             );
         }
-
-        // Cache for 24 hours
-        set_transient( 'lha_notice_check', '1', DAY_IN_SECONDS );
     }
 
     /**
@@ -129,6 +126,9 @@ class LHA_Admin {
         }
 
         $tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'dashboard';
+        if ( 'settings' === $tab && 'POST' === ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) && isset( $_POST['lha_save_settings'] ) ) {
+            ( new LHA_Settings() )->save_settings( true );
+        }
         if ( 'report' === $tab && ! isset( $_GET['lha_bulk_action'] ) ) {
             $this->report_list_table = new LHA_List_Table();
             $this->report_list_table->process_bulk_action();
@@ -182,6 +182,9 @@ class LHA_Admin {
                 'scanning'    => __( 'Scanning...', 'linkvitals' ),
                 'paused'      => __( 'Paused', 'linkvitals' ),
                 'completed'   => __( 'Scan completed!', 'linkvitals' ),
+                'scan_no_new_content'  => __( 'No new or updated content found since the last completed scan.', 'linkvitals' ),
+                'scan_no_broken_links' => __( 'No actionable link issues found to recheck.', 'linkvitals' ),
+                'scan_already_running' => __( 'A scan is already in progress or paused.', 'linkvitals' ),
                 'error'       => __( 'An error occurred.', 'linkvitals' ),
                 'confirm'     => __( 'Are you sure?', 'linkvitals' ),
                 'request_failed' => __( 'Request failed', 'linkvitals' ),
@@ -195,6 +198,7 @@ class LHA_Admin {
                 'fixed' => __( 'Fixed', 'linkvitals' ),
                 'done_count' => __( 'Done (%d)', 'linkvitals' ),
                 'replaced_count' => __( 'Replaced %d occurrence(s)', 'linkvitals' ),
+                'unlink_confirm' => __( 'Remove this link tag from source content while keeping its anchor text?', 'linkvitals' ),
                 'unlink_done_count' => __( 'Unlinked (%d)', 'linkvitals' ),
                 'unlink_failed' => __( 'Unlink failed', 'linkvitals' ),
                 'rollback_confirm' => __( 'Are you sure you want to roll back this repair?', 'linkvitals' ),
@@ -395,6 +399,7 @@ class LHA_Admin {
                         <?php esc_html_e( 'Export CSV', 'linkvitals' ); ?>
                     </a>
                 </div>
+                <p id="lha-scan-notice" class="description" aria-live="polite" style="display:none;"></p>
 
                 <!-- Maintenance Tools -->
                 <div class="lha-maintenance" style="margin-top:30px;padding-top:20px;border-top:1px solid #ccd0d4;">
@@ -476,6 +481,9 @@ class LHA_Admin {
             <form method="get" id="lha-report-form">
                 <input type="hidden" name="page" value="lha-dashboard" />
                 <input type="hidden" name="tab" value="report" />
+                <?php if ( '' !== $current_filter ) : ?>
+                    <input type="hidden" name="link_status" value="<?php echo esc_attr( $current_filter ); ?>" />
+                <?php endif; ?>
                 <?php
                 $list_table->search_box( __( 'Search URL', 'linkvitals' ), 'lha-search' );
                 $list_table->display();
@@ -529,6 +537,7 @@ class LHA_Admin {
                             }
                         }
                     }
+                    echo '<div class="wrap"><h1>' . esc_html__( 'Bulk Replace URL', 'linkvitals' ) . '</h1>';
                     printf(
                         '<div class="notice notice-success"><p>%s</p></div>',
                         esc_html( sprintf(
@@ -538,7 +547,7 @@ class LHA_Admin {
                         ) )
                     );
                     printf(
-                        '<p><a href="%s" class="button">%s</a></p>',
+                        '<p><a href="%s" class="button">%s</a></p></div>',
                         esc_url( admin_url( 'admin.php?page=lha-dashboard&tab=report' ) ),
                         esc_html__( 'Back to Report', 'linkvitals' )
                     );
@@ -551,6 +560,7 @@ class LHA_Admin {
                         $total_done += $result['unlinked'];
                     }
                 }
+                echo '<div class="wrap"><h1>' . esc_html__( 'Bulk Unlink', 'linkvitals' ) . '</h1>';
                 printf(
                     '<div class="notice notice-success"><p>%s</p></div>',
                     esc_html( sprintf(
@@ -560,7 +570,7 @@ class LHA_Admin {
                     ) )
                 );
                 printf(
-                    '<p><a href="%s" class="button">%s</a></p>',
+                    '<p><a href="%s" class="button">%s</a></p></div>',
                     esc_url( admin_url( 'admin.php?page=lha-dashboard&tab=report' ) ),
                     esc_html__( 'Back to Report', 'linkvitals' )
                 );
@@ -790,6 +800,22 @@ class LHA_Admin {
                     <?php endif; ?>
                 </tbody>
             </table>
+            <?php
+            $internal_total_pages = (int) ceil( (int) ( $results['total'] ?? 0 ) / $per_page );
+            if ( $internal_total_pages > 1 ) {
+                $pagination_base = '' !== $filter
+                    ? add_query_arg( array( 'filter' => $filter, 'paged' => '%#%' ), $base_url )
+                    : add_query_arg( 'paged', '%#%', $base_url );
+                echo '<div class="tablenav"><div class="tablenav-pages">';
+                echo wp_kses_post( paginate_links( array(
+                    'base'    => $pagination_base,
+                    'format'  => '',
+                    'current' => $page,
+                    'total'   => $internal_total_pages,
+                ) ) );
+                echo '</div></div>';
+            }
+            ?>
             <?php endif; ?>
         </div>
         <?php
@@ -1048,6 +1074,22 @@ class LHA_Admin {
                     <?php endif; ?>
                 </tbody>
             </table>
+            <?php
+            $seo_total_pages = (int) ceil( (int) ( $report['total'] ?? 0 ) / $per_page );
+            if ( $seo_total_pages > 1 ) {
+                $pagination_base = '' !== $issue_filter
+                    ? add_query_arg( array( 'issue' => $issue_filter, 'paged' => '%#%' ), $base_url )
+                    : add_query_arg( 'paged', '%#%', $base_url );
+                echo '<div class="tablenav"><div class="tablenav-pages">';
+                echo wp_kses_post( paginate_links( array(
+                    'base'    => $pagination_base,
+                    'format'  => '',
+                    'current' => $page,
+                    'total'   => $seo_total_pages,
+                ) ) );
+                echo '</div></div>';
+            }
+            ?>
         </div>
         <?php
     }
@@ -1160,14 +1202,13 @@ class LHA_Admin {
         }
 
         $settings = get_option( 'lha_settings', array() );
-        $checker = new LHA_Link_Checker();
-        $result = $checker->check( $link['url'], $settings );
-        LHA_DB::update_link_result( $link_id, $result );
+        $scanner  = new LHA_Scanner();
+        $result   = $scanner->recheck_single_link( $link, is_array( $settings ) ? $settings : array() );
 
         wp_send_json_success( array(
-            'link_id' => $link_id,
-            'status'  => $result['status'],
-            'http_code' => $result['http_code'],
+            'link_id'   => $link_id,
+            'status'    => $result['status'] ?? 'unknown',
+            'http_code' => $result['http_code'] ?? 0,
         ) );
     }
 
@@ -1236,26 +1277,6 @@ class LHA_Admin {
         );
 
         LHA_Exporter::export( $filters );
-    }
-
-    /**
-     * AJAX: Get preview of URL replacement (shows affected posts before confirming)
-     */
-    public function ajax_get_replace_preview(): void {
-        LHA_Security::ajax_check();
-
-        $old_url = isset( $_POST['old_url'] ) ? esc_url_raw( wp_unslash( $_POST['old_url'] ) ) : '';
-        $object_id = isset( $_POST['object_id'] ) ? absint( $_POST['object_id'] ) : null;
-
-        if ( empty( $old_url ) ) {
-            wp_send_json_error( array( 'message' => __( 'Invalid URL.', 'linkvitals' ) ) );
-            return;
-        }
-
-        $repair = new LHA_Repair();
-        $preview = $repair->get_replace_preview( $old_url, $object_id ?: null );
-
-        wp_send_json_success( $preview );
     }
 
     /**
@@ -1354,40 +1375,6 @@ class LHA_Admin {
     }
 
     /**
-     * AJAX: Ask AI to analyze a broken link and suggest a fix
-     */
-    public function ajax_ai_analyze(): void {
-        LHA_Security::ajax_check();
-
-        $link_id = isset( $_POST['link_id'] ) ? absint( $_POST['link_id'] ) : 0;
-        if ( ! $link_id ) {
-            wp_send_json_error( array( 'message' => __( 'Invalid link ID.', 'linkvitals' ) ) );
-            return;
-        }
-
-        $link = LHA_DB::get_link( $link_id );
-        if ( ! $link ) {
-            wp_send_json_error( array( 'message' => __( 'Link not found.', 'linkvitals' ) ) );
-            return;
-        }
-
-        $occurrences = LHA_DB::get_occurrences( $link_id );
-
-        $ai     = new LHA_AI();
-        $result = $ai->analyze_link( $link, $occurrences );
-
-        if ( $result['success'] ) {
-            wp_send_json_success( array(
-                'suggestion' => $result['suggestion'],
-                'model'      => $result['model'] ?? '',
-                'tokens'     => $result['tokens'] ?? 0,
-            ) );
-        } else {
-            wp_send_json_error( array( 'message' => $result['error'] ?? __( 'AI request failed.', 'linkvitals' ) ) );
-        }
-    }
-
-    /**
      * AJAX: Test AI API connection
      */
     public function ajax_ai_test(): void {
@@ -1399,18 +1386,25 @@ class LHA_Admin {
             return;
         }
 
-        // Temporarily use the key sent from the form (not yet saved)
-        $raw_key = isset( $_POST['api_key'] ) ? sanitize_text_field( wp_unslash( $_POST['api_key'] ) ) : '';
-        $model   = isset( $_POST['model'] ) ? sanitize_text_field( wp_unslash( $_POST['model'] ) ) : '';
+        // Temporarily use the key sent from the form (not yet saved).
+        $raw_key      = isset( $_POST['api_key'] ) ? sanitize_text_field( wp_unslash( $_POST['api_key'] ) ) : '';
+        $model        = isset( $_POST['model'] ) ? sanitize_text_field( wp_unslash( $_POST['model'] ) ) : '';
+        $key_override = null;
         if ( ! empty( $raw_key ) ) {
-            // Temporarily override the stored key for this test
-            add_filter( 'lha_api_key_override', function() use ( $raw_key ) {
+            $key_override = static function() use ( $raw_key ): string {
                 return $raw_key;
-            } );
+            };
+            add_filter( 'lha_api_key_override', $key_override );
         }
 
-        $ai     = new LHA_AI();
-        $result = $ai->test_connection( $provider, $model );
+        try {
+            $ai     = new LHA_AI();
+            $result = $ai->test_connection( $provider, $model );
+        } finally {
+            if ( null !== $key_override ) {
+                remove_filter( 'lha_api_key_override', $key_override );
+            }
+        }
 
         if ( $result['success'] ) {
             wp_send_json_success( array( 'message' => $result['message'] ) );
@@ -1552,21 +1546,32 @@ class LHA_Admin {
 
         global $wpdb;
 
-        $tables = array(
-            LHA_DB::table( 'links' ),
-            LHA_DB::table( 'occurrences' ),
-            LHA_DB::table( 'queue' ),
-            LHA_DB::table( 'logs' ),
-            LHA_DB::table( 'repairs' ),
-        );
+        $table_names = array( 'links', 'occurrences', 'queue', 'logs', 'repairs' );
+        foreach ( $table_names as $table_name ) {
+            if ( ! LHA_DB::clear_table( $table_name ) ) {
+                wp_send_json_error( array( 'message' => __( 'Failed to clear plugin database tables.', 'linkvitals' ) ) );
+                return;
+            }
+        }
 
-        foreach ( $tables as $table ) {
-            $wpdb->query( "TRUNCATE TABLE {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        // Clear any scheduled AI jobs and transient state.
+        wp_unschedule_hook( LHA_AI_Jobs::HOOK );
+        $transient_prefix = '_transient_lha_ai_';
+        $timeout_prefix   = '_transient_timeout_lha_ai_';
+        $ai_options       = $wpdb->get_col(
+            $wpdb->prepare(
+                "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+                $wpdb->esc_like( $transient_prefix ) . '%',
+                $wpdb->esc_like( $timeout_prefix ) . '%'
+            )
+        );
+        foreach ( $ai_options ?: array() as $option_name ) {
+            $prefix = str_starts_with( $option_name, $timeout_prefix ) ? '_transient_timeout_' : '_transient_';
+            delete_transient( substr( $option_name, strlen( $prefix ) ) );
         }
 
         // Reset scan status options.
         delete_option( 'lha_scan_status' );
-        delete_option( 'lha_scan_progress' );
         delete_option( 'lha_last_scan_time' );
         delete_option( 'lha_scan_started_at' );
         delete_option( 'lha_scan_type' );

@@ -203,7 +203,8 @@ class LHA_Cron {
 
     /** Send one notification after a scan completes with newly found issues. */
     public static function complete_notification_tracking(): void {
-        if ( ! self::acquire_notification_lock() ) {
+        $lock_token = self::acquire_notification_lock();
+        if ( false === $lock_token ) {
             return;
         }
 
@@ -270,23 +271,60 @@ class LHA_Cron {
                 );
             }
         } finally {
-            delete_option( self::NOTIFICATION_LOCK_OPTION );
+            self::release_notification_lock( $lock_token );
         }
     }
 
     /** Acquire a short-lived option lock so AJAX and WP-Cron cannot both email. */
-    private static function acquire_notification_lock(): bool {
-        $now = time();
-        if ( add_option( self::NOTIFICATION_LOCK_OPTION, $now, '', false ) ) {
-            return true;
+    private static function acquire_notification_lock(): string|false {
+        $now   = time();
+        $token = wp_generate_uuid4();
+        $value = array(
+            'token'       => $token,
+            'acquired_at' => $now,
+        );
+
+        if ( add_option( self::NOTIFICATION_LOCK_OPTION, $value, '', false ) ) {
+            return $token;
         }
 
-        $locked_at = (int) get_option( self::NOTIFICATION_LOCK_OPTION, 0 );
-        if ( $locked_at <= 0 || $locked_at < $now - ( 5 * MINUTE_IN_SECONDS ) ) {
+        $current = get_option( self::NOTIFICATION_LOCK_OPTION, 0 );
+        $locked_at = is_array( $current )
+            ? (int) ( $current['acquired_at'] ?? 0 )
+            : (int) $current;
+        if ( $locked_at > 0 && $locked_at >= $now - ( 5 * MINUTE_IN_SECONDS ) ) {
+            return false;
+        }
+
+        // Replace only the observed stale lock via CAS so concurrent workers
+        // cannot delete a lock just acquired by another request.
+        global $wpdb;
+        if ( isset( $wpdb->options ) && function_exists( 'maybe_serialize' ) ) {
+            $updated = $wpdb->query(
+                $wpdb->prepare(
+                    "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+                    maybe_serialize( $value ),
+                    self::NOTIFICATION_LOCK_OPTION,
+                    maybe_serialize( $current )
+                )
+            );
+            if ( function_exists( 'wp_cache_delete' ) ) {
+                wp_cache_delete( self::NOTIFICATION_LOCK_OPTION, 'options' );
+                wp_cache_delete( 'alloptions', 'options' );
+            }
+
+            return 1 === $updated ? $token : false;
+        }
+
+        delete_option( self::NOTIFICATION_LOCK_OPTION );
+        return add_option( self::NOTIFICATION_LOCK_OPTION, $value, '', false ) ? $token : false;
+    }
+
+    /** Release the notification mutex only while this request still owns it. */
+    private static function release_notification_lock( string $token ): void {
+        $current = get_option( self::NOTIFICATION_LOCK_OPTION, array() );
+        if ( is_array( $current ) && $token === (string) ( $current['token'] ?? '' ) ) {
             delete_option( self::NOTIFICATION_LOCK_OPTION );
-            return add_option( self::NOTIFICATION_LOCK_OPTION, $now, '', false );
         }
-
-        return false;
     }
 }

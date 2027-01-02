@@ -108,21 +108,56 @@ class LHA_Internal_Analyzer {
         $total = count( $counts );
 
         // Paginate.
-        $items = array_slice( $counts, (int) $args['offset'], (int) $args['per_page'] );
+        $items = array_values( array_slice( $counts, (int) $args['offset'], (int) $args['per_page'] ) );
+
+        // Resolve edit URLs only for the visible page instead of every post on the site.
+        foreach ( $items as &$item ) {
+            if ( empty( $item['edit_url'] ) && ! empty( $item['post_id'] ) ) {
+                $item['edit_url'] = get_edit_post_link( (int) $item['post_id'], 'raw' ) ?: '';
+            }
+        }
+        unset( $item );
 
         return array(
-            'items' => array_values( $items ),
+            'items' => $items,
             'total' => $total,
         );
     }
 
     /**
+     * Build a normalized target key (path + optional query) so both pretty
+     * permalinks and plain permalinks (/?p=123) match accurately without colliding.
+     */
+    public static function extract_target_key( string $url ): string {
+        $parts = wp_parse_url( trim( $url ) );
+        if ( ! is_array( $parts ) ) {
+            return '';
+        }
+
+        $path = isset( $parts['path'] ) ? rawurldecode( (string) $parts['path'] ) : '/';
+        $path = strtolower( rtrim( $path, '/' ) );
+        if ( '' === $path ) {
+            $path = '/';
+        }
+
+        $query = '';
+        if ( isset( $parts['query'] ) && '' !== $parts['query'] ) {
+            parse_str( (string) $parts['query'], $params );
+            if ( ! empty( $params ) ) {
+                ksort( $params );
+                $query = '?' . http_build_query( $params, '', '&', PHP_QUERY_RFC3986 );
+            }
+        }
+
+        return $path . $query;
+    }
+
+    /**
      * Calculate inbound and outbound internal link counts for all published posts.
      *
-     * Outbound = count of internal links originating from a post (occurrences where
-     *            object_id = post.ID and the link is internal).
+     * Outbound = count of internal/anchor links originating from a post.
      * Inbound  = count of distinct source posts that link to this post's URL
-     *            via internal links.
+     *            via internal or same-site anchor links.
      *
      * @return array Array of items with post_id, title, post_type, permalink, edit_url, inbound, outbound, is_orphaned.
      */
@@ -141,31 +176,18 @@ class LHA_Internal_Analyzer {
             return array();
         }
 
-        // Get all published posts.
-        $posts_query = new WP_Query( array(
-            'post_type'      => array_values( $post_types ),
-            'post_status'    => 'publish',
-            'posts_per_page' => -1,
-            'fields'         => 'ids',
-            'no_found_rows'  => true,
-        ) );
-
-        if ( empty( $posts_query->posts ) ) {
-            wp_reset_postdata();
-            return array();
-        }
-
         // Build a map of post_id => outbound count using a single query.
-        // Outbound: count of distinct internal links in occurrences for each post.
+        // Include same-site anchor links (#fragment) as internal navigation links.
         $outbound_results = $wpdb->get_results(
             $wpdb->prepare(
                 "SELECT o.object_id, COUNT(DISTINCT l.id) as outbound_count
                  FROM {$table_occurrences} o
                  INNER JOIN {$table_links} l ON o.link_id = l.id
                  INNER JOIN {$table_posts} p ON p.ID = o.object_id AND BINARY p.post_type = BINARY o.object_type
-                 WHERE l.link_type = %s AND p.post_status = %s
+                 WHERE l.link_type IN (%s, %s) AND p.post_status = %s
                  GROUP BY o.object_id",
                 'internal',
+                'anchor',
                 'publish'
             ),
             ARRAY_A
@@ -178,46 +200,64 @@ class LHA_Internal_Analyzer {
             }
         }
 
-        // Build inbound counts.
-        // Inbound for a post = number of distinct source posts that have an internal link
-        // whose URL matches this post's permalink path.
-        // We build a lookup of permalink paths to post IDs, then query occurrences.
-        $permalink_map = array(); // path => post_id
-        $post_data     = array(); // post_id => array of basic post info
+        // Load published posts in bounded windows without priming unused caches.
+        $permalink_map = array(); // target_key => post_id
+        $post_data     = array(); // post_id => basic post info
+        $page          = 1;
+        $batch_size    = 500;
+        $post_type_list = array_values( $post_types );
 
-        foreach ( $posts_query->posts as $post_id ) {
-            $post      = get_post( $post_id );
-            $permalink = get_permalink( $post_id );
-            $path      = wp_parse_url( $permalink, PHP_URL_PATH );
+        do {
+            $posts_query = new WP_Query( array(
+                'post_type'              => $post_type_list,
+                'post_status'            => 'publish',
+                'posts_per_page'         => $batch_size,
+                'paged'                  => $page,
+                'orderby'                => 'ID',
+                'order'                  => 'ASC',
+                'no_found_rows'          => true,
+                'update_post_meta_cache' => false,
+                'update_post_term_cache' => false,
+            ) );
 
-            $post_data[ $post_id ] = array(
-                'post_id'   => $post_id,
-                'title'     => $post->post_title,
-                'post_type' => $post->post_type,
-                'permalink' => $permalink,
-                'edit_url'  => get_edit_post_link( $post_id, 'raw' ),
-                'path'      => $path ? rtrim( $path, '/' ) : '',
-            );
+            $batch_posts = $posts_query->posts;
+            foreach ( $batch_posts as $post ) {
+                $post_id    = (int) $post->ID;
+                $permalink  = get_permalink( $post ) ?: '';
+                $target_key = self::extract_target_key( $permalink );
 
-            if ( $path ) {
-                $clean_path = rtrim( $path, '/' );
-                if ( ! isset( $permalink_map[ $clean_path ] ) ) {
-                    $permalink_map[ $clean_path ] = $post_id;
+                $post_data[ $post_id ] = array(
+                    'post_id'   => $post_id,
+                    'title'     => $post->post_title,
+                    'post_type' => $post->post_type,
+                    'permalink' => $permalink,
+                    'edit_url'  => '',
+                );
+
+                if ( '' !== $target_key && ! isset( $permalink_map[ $target_key ] ) ) {
+                    $permalink_map[ $target_key ] = $post_id;
                 }
             }
-        }
+
+            $page++;
+        } while ( count( $batch_posts ) === $batch_size );
 
         wp_reset_postdata();
 
-        // Query all internal link URLs to build inbound counts.
+        if ( empty( $post_data ) ) {
+            return array();
+        }
+
+        // Query internal and same-site anchor link URLs to build inbound counts.
         $internal_links = $wpdb->get_results(
             $wpdb->prepare(
                 "SELECT l.id, l.url, o.object_id as source_post_id
                  FROM {$table_links} l
                  INNER JOIN {$table_occurrences} o ON l.id = o.link_id
                  INNER JOIN {$table_posts} p ON p.ID = o.object_id AND BINARY p.post_type = BINARY o.object_type
-                 WHERE l.link_type = %s AND p.post_status = %s",
+                 WHERE l.link_type IN (%s, %s) AND p.post_status = %s",
                 'internal',
+                'anchor',
                 'publish'
             ),
             ARRAY_A
@@ -226,36 +266,37 @@ class LHA_Internal_Analyzer {
         $inbound_map = array(); // target_post_id => count of distinct source posts
 
         if ( $internal_links ) {
-            // Track unique source->target pairs to count distinct sources.
             $source_target_pairs = array(); // "source_id:target_id" => true
 
             foreach ( $internal_links as $link ) {
-                $link_path = wp_parse_url( $link['url'], PHP_URL_PATH );
-                if ( ! $link_path ) {
+                $link_key = self::extract_target_key( (string) $link['url'] );
+                if ( '' === $link_key ) {
                     continue;
                 }
 
-                $clean_link_path = rtrim( $link_path, '/' );
-                $source_post_id  = (int) $link['source_post_id'];
+                $target_post_id = $permalink_map[ $link_key ] ?? 0;
 
-                // Check if this path matches any published post.
-                if ( isset( $permalink_map[ $clean_link_path ] ) ) {
-                    $target_post_id = $permalink_map[ $clean_link_path ];
-
-                    // Don't count self-links as inbound.
-                    if ( $source_post_id === $target_post_id ) {
-                        continue;
+                // Fallback for links carrying extra UTM/tracking query params on pretty permalinks.
+                if ( 0 === $target_post_id && str_contains( $link_key, '?' ) ) {
+                    $path_only = substr( $link_key, 0, strpos( $link_key, '?' ) );
+                    if ( '/' !== $path_only && isset( $permalink_map[ $path_only ] ) ) {
+                        $target_post_id = $permalink_map[ $path_only ];
                     }
+                }
 
-                    $pair_key = $source_post_id . ':' . $target_post_id;
-                    if ( ! isset( $source_target_pairs[ $pair_key ] ) ) {
-                        $source_target_pairs[ $pair_key ] = true;
+                if ( 0 === $target_post_id ) {
+                    continue;
+                }
 
-                        if ( ! isset( $inbound_map[ $target_post_id ] ) ) {
-                            $inbound_map[ $target_post_id ] = 0;
-                        }
-                        $inbound_map[ $target_post_id ]++;
-                    }
+                $source_post_id = (int) $link['source_post_id'];
+                if ( $source_post_id === $target_post_id ) {
+                    continue;
+                }
+
+                $pair_key = $source_post_id . ':' . $target_post_id;
+                if ( ! isset( $source_target_pairs[ $pair_key ] ) ) {
+                    $source_target_pairs[ $pair_key ] = true;
+                    $inbound_map[ $target_post_id ]   = ( $inbound_map[ $target_post_id ] ?? 0 ) + 1;
                 }
             }
         }
@@ -311,96 +352,6 @@ class LHA_Internal_Analyzer {
         return array_values( array_filter( $counts, function ( $item ) use ( $threshold ) {
             return $item['outbound'] < $threshold;
         } ) );
-    }
-
-    /**
-     * Find internal links pointing to non-existent, draft, private, or trashed posts.
-     *
-     * Checks each internal link URL to determine if it targets an unavailable resource.
-     *
-     * @return array Array of flagged links with link_id, url, reason, and source info.
-     */
-    public function find_broken_internal(): array {
-        global $wpdb;
-
-        $table_links       = LHA_DB::table( 'links' );
-        $table_occurrences = LHA_DB::table( 'occurrences' );
-
-        // Get all internal links that are not ignored.
-        $internal_links = $wpdb->get_results(
-            $wpdb->prepare(
-                "SELECT l.id, l.url FROM {$table_links} l WHERE l.link_type = %s AND l.is_ignored = 0",
-                'internal'
-            ),
-            ARRAY_A
-        );
-
-        if ( empty( $internal_links ) ) {
-            return array();
-        }
-
-        $broken = array();
-
-        foreach ( $internal_links as $link ) {
-            $post_id = url_to_postid( $link['url'] );
-
-            if ( 0 === $post_id ) {
-                // Cannot determine post ID — might be an archive, taxonomy page, etc.
-                // Only flag if it looks like a post/page URL (has a path beyond root).
-                $path = wp_parse_url( $link['url'], PHP_URL_PATH );
-                if ( $path && '/' !== $path && strlen( $path ) > 1 ) {
-                    // Try to determine if this could be a post URL that no longer exists.
-                    // WordPress returns 0 for URLs that don't resolve to any post.
-                    // We flag these as potentially targeting a deleted/non-existent post.
-                    $broken[] = array(
-                        'link_id' => (int) $link['id'],
-                        'url'     => $link['url'],
-                        'reason'  => 'not_found',
-                    );
-                }
-                continue;
-            }
-
-            $post = get_post( $post_id );
-
-            if ( ! $post ) {
-                $broken[] = array(
-                    'link_id' => (int) $link['id'],
-                    'url'     => $link['url'],
-                    'reason'  => 'deleted',
-                );
-                continue;
-            }
-
-            // Check post status for non-public states.
-            switch ( $post->post_status ) {
-                case 'draft':
-                    $broken[] = array(
-                        'link_id' => (int) $link['id'],
-                        'url'     => $link['url'],
-                        'reason'  => 'draft',
-                    );
-                    break;
-
-                case 'private':
-                    $broken[] = array(
-                        'link_id' => (int) $link['id'],
-                        'url'     => $link['url'],
-                        'reason'  => 'private',
-                    );
-                    break;
-
-                case 'trash':
-                    $broken[] = array(
-                        'link_id' => (int) $link['id'],
-                        'url'     => $link['url'],
-                        'reason'  => 'trashed',
-                    );
-                    break;
-            }
-        }
-
-        return $broken;
     }
 
     /**
